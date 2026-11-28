@@ -946,7 +946,7 @@ const EN_SERVERS: &[ServerRow] = &[
     kind: ServerKind::Relational,
     level: SupportLevel::UsableWithGaps,
     smoke_counts: "12 / 0 / 0*",
-    notes: "Opt-in --features odbc + BYO official driver (Linux/Win x64); UTF-8 dm_svc.conf & wide-text CLOB; no EXPLAIN or visual DDL.",
+    notes: "Opt-in --features odbc + BYO official driver (Linux/Win x64); visual create/alter table, UTF-8 dm_svc.conf & wide-text CLOB; no ODBC EXPLAIN yet.",
   },
   ServerRow {
     server: "ClickHouse",
@@ -955,7 +955,7 @@ const EN_SERVERS: &[ServerRow] = &[
     kind: ServerKind::Relational,
     level: SupportLevel::UsableWithGaps,
     smoke_counts: "17 / 0 / 0",
-    notes: "HTTP/HTTPS interface; single-row MergeTree edits pin _part block + _part_offset because ClickHouse has no row locks.",
+    notes: "HTTP/HTTPS interface; single-row MergeTree edits pin _part + _part_offset and explicit non-transactional batch CSV append.",
   },
   ServerRow {
     server: "MongoDB",
@@ -964,7 +964,7 @@ const EN_SERVERS: &[ServerRow] = &[
     kind: ServerKind::Workspace,
     level: SupportLevel::UsableWithGaps,
     smoke_counts: "34 / 0 / 0",
-    notes: "Dedicated workspace with mongosh filter/edit syntax, aggregations, db.runCommand console, SRV (Atlas), TLS & X.509.",
+    notes: "mongosh filter/edit syntax, streaming NDJSON/--jsonArray & aggregate export, collMod index edits, db.runCommand, SRV, TLS & X.509.",
   },
   ServerRow {
     server: "Redis",
@@ -973,7 +973,7 @@ const EN_SERVERS: &[ServerRow] = &[
     kind: ServerKind::Workspace,
     level: SupportLevel::Supported,
     smoke_counts: "14 / 0 / 0",
-    notes: "Standalone, multi-node Sentinel failover (with READONLY rediscovery), and Cluster; SCAN browsing, 6 type editors, redis-cli console.",
+    notes: "Standalone, multi-node Sentinel failover (READONLY rediscovery) & Cluster with TLS/mTLS client certificates; SCAN, 6 type editors, CLI.",
   },
   ServerRow {
     server: "Neo4j",
@@ -991,7 +991,7 @@ const EN_SERVERS: &[ServerRow] = &[
     kind: ServerKind::Workspace,
     level: SupportLevel::UsableWithGaps,
     smoke_counts: "7 / 0 / 0",
-    notes: "Kibana Dev Tools console, hits/ES|QL/SQL/aggregation tables, mapping viewer, optimistic-concurrency document edits.",
+    notes: "Multi-seed failover, Kibana Dev Tools console, hits/ES|QL/SQL/aggregation tables, mapping viewer, optimistic-concurrency document edits.",
   },
   ServerRow {
     server: "OpenSearch",
@@ -1000,7 +1000,7 @@ const EN_SERVERS: &[ServerRow] = &[
     kind: ServerKind::Workspace,
     level: SupportLevel::UsableWithGaps,
     smoke_counts: "6 / 1 / 0",
-    notes: "Shares the Elasticsearch workspace over basic auth + TLS (no API key auth; read-only accounts cannot list tree).",
+    notes: "Shares the Elasticsearch workspace with multi-seed failover, basic auth + TLS, and automatic _cat/_alias read-only catalog fallback (no API key).",
   },
 ];
 
@@ -1129,7 +1129,7 @@ const ZH_SERVERS: &[ServerRow] = &[
     kind: ServerKind::Relational,
     level: SupportLevel::UsableWithGaps,
     smoke_counts: "12 / 0 / 0*",
-    notes: "可选 --features odbc 对接本机官方驱动（Linux / Win x64，零闭源随包）；自动 UTF-8 与宽字符 CLOB，暂缺执行计划与可视化改结构。",
+    notes: "可选 --features odbc 对接本机官方驱动（Linux / Win x64，零闭源随包）；支持可视化建表改结构、自动 UTF-8 与宽字符 CLOB，暂缺 ODBC 执行计划。",
   },
   ServerRow {
     server: "ClickHouse",
@@ -1138,7 +1138,7 @@ const ZH_SERVERS: &[ServerRow] = &[
     kind: ServerKind::Relational,
     level: SupportLevel::UsableWithGaps,
     smoke_counts: "17 / 0 / 0",
-    notes: "走 HTTP/HTTPS 接口；MergeTree 单行修改额外锁定 _part 块与 _part_offset，防止无行锁下误改新写入的同名行。",
+    notes: "走 HTTP/HTTPS 接口；MergeTree 单行修改锁定 _part 与 _part_offset，支持显式非事务分批 CSV 追加导入。",
   },
   ServerRow {
     server: "MongoDB",
@@ -1147,7 +1147,7 @@ const ZH_SERVERS: &[ServerRow] = &[
     kind: ServerKind::Workspace,
     level: SupportLevel::UsableWithGaps,
     smoke_counts: "34 / 0 / 0",
-    notes: "专属文档工作区：mongosh 语法筛选与编辑、聚合管道、db.runCommand 命令台，支持 SRV、TLS 与 X.509。",
+    notes: "专属文档工作区：mongosh 语法筛选编辑、流式 NDJSON/--jsonArray 与聚合导出、collMod 改索引、db.runCommand、SRV、TLS 与 X.509。",
   },
   ServerRow {
     server: "Redis",
@@ -1156,7 +1156,7 @@ const ZH_SERVERS: &[ServerRow] = &[
     kind: ServerKind::Workspace,
     level: SupportLevel::Supported,
     smoke_counts: "14 / 0 / 0",
-    notes: "支持单机、多哨兵故障转移（遇 READONLY 自动切主重试）与集群；SCAN 翻键、六种类型编辑、JSON/pickle 解码高亮与命令行。",
+    notes: "单机、多哨兵故障转移（READONLY 切主重试）与集群，全拓扑支持 TLS/mTLS 客户端证书；SCAN 翻键、六种类型编辑、JSON/pickle 解码与命令行。",
   },
   ServerRow {
     server: "Neo4j",
@@ -1174,7 +1174,7 @@ const ZH_SERVERS: &[ServerRow] = &[
     kind: ServerKind::Workspace,
     level: SupportLevel::UsableWithGaps,
     smoke_counts: "7 / 0 / 0",
-    notes: "Kibana Dev Tools 控制台、hits / ES|QL / SQL / 聚合结果表格、映射查看与带乐观锁的单文档增删改。",
+    notes: "多 seed 节点故障转移、Kibana Dev Tools 控制台、hits / ES|QL / SQL / 聚合结果表格、映射查看与带乐观锁的单文档增删改。",
   },
   ServerRow {
     server: "OpenSearch",
@@ -1183,7 +1183,7 @@ const ZH_SERVERS: &[ServerRow] = &[
     kind: ServerKind::Workspace,
     level: SupportLevel::UsableWithGaps,
     smoke_counts: "6 / 1 / 0",
-    notes: "共用 Elasticsearch 工作区（支持账号口令与 TLS，无 API Key，只读账号列不出对象树）。",
+    notes: "共用 Elasticsearch 工作区，支持多节点故障转移、账号口令与 TLS，只读账号遇 403 自动降级 _cat/_alias 列对象树（无 API Key）。",
   },
 ];
 

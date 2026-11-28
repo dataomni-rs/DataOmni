@@ -1815,6 +1815,23 @@ static ZH_DATABASES: DocPage = DocPage {
 
 const EN_CHANGELOG_SECTIONS: &[DocSection] = &[
   DocSection {
+    id: "v1-4-0",
+    toc_label: "v1.4.0 (2026-11-28)",
+    heading: "v1.4.0 — 2026-11-28",
+    blocks: &[
+      DocBlock::Paragraph(
+        "Integrated database engine gap-closure release covering Dameng DM8 visual DDL, Redis mTLS, OpenSearch read-only catalog fallback, MongoDB streaming --jsonArray and collMod index editing, Elasticsearch multi-seed failover, ClickHouse non-transactional CSV append, Oracle per-connection TCPS/Wallet, and Apache Doris / StarRocks presets.",
+      ),
+      DocBlock::Bullets(&[
+        "Dameng DM8 visual create-table & structure editing: generates single-clause ALTER TABLE statements (RENAME COLUMN, DROP COLUMN, MODIFY, ADD COLUMN, RENAME TO), places DEFAULT before NOT NULL, defaults primary keys to BIGINT IDENTITY(1,1), enforces the 128-byte identifier limit, and notes per-statement implicit commits in DDL preview.",
+        "Redis mTLS & full-topology TLS: supports PEM client certificate and private key authentication uniformly across standalone, Sentinel discovery + master, and Cluster connections, with clear validation errors on incomplete or unreadable TLS files.",
+        "Elasticsearch & OpenSearch failover + read-only catalog fallback: adds options.seedNodes multi-node failover (health probes and GET/HEAD fail over on transport or 502/503/504 errors while write requests never duplicate after send); OpenSearch read-only roles automatically fall back from 403 /_resolve/index/* to /_cat/indices + /_cat/aliases and /_alias.",
+        "MongoDB streaming --jsonArray, aggregate export & collMod index editing: auto-detects NDJSON vs JSON Array streams (20 MiB single-document guard, exact 1-based line reporting), exports aggregate pipelines while recursively blocking $out/$merge/$where/$function/$accumulator, and supports toggling hidden and updating TTL expireAfterSeconds via previewed collMod commands.",
+        "ClickHouse batch CSV append, Oracle TCPS/Wallet & OLAP presets: adds explicit non-transactional HTTP FORMAT CSV batch append for ClickHouse (locking per-batch mode with clear rollback warning), per-connection Oracle TCPS + MY_WALLET_DIRECTORY TNS descriptors without mutating global TNS_ADMIN, Apache Doris & StarRocks port-9030 presets, and capability-aware TiDB/OceanBase smoke fixtures.",
+      ]),
+    ],
+  },
+  DocSection {
     id: "v1-3-4",
     toc_label: "v1.3.4 (2026-11-28)",
     heading: "v1.3.4 — 2026-11-28",
@@ -1997,7 +2014,7 @@ static EN_CHANGELOG: DocPage = DocPage {
   slug: DocSlug::Changelog,
   locale: Locale::En,
   meta_title: "Changelog & Release Notes — DataOmni",
-  meta_description: "Release history, new capabilities, security hardening, and upgrade notes for DataOmni v1.3.4 through v1.0.0 across macOS, Windows, and Linux.",
+  meta_description: "Release history, new capabilities, security hardening, and upgrade notes for DataOmni v1.4.0 through v1.0.0 across macOS, Windows, and Linux.",
   breadcrumb_group: "Releases",
   title: "Changelog",
   lead: "User-facing release highlights, security hardening milestones, and on-disk configuration compatibility guarantees across DataOmni releases.",
@@ -2006,6 +2023,23 @@ static EN_CHANGELOG: DocPage = DocPage {
 };
 
 const ZH_CHANGELOG_SECTIONS: &[DocSection] = &[
+  DocSection {
+    id: "v1-4-0",
+    toc_label: "v1.4.0（2026-11-28）",
+    heading: "v1.4.0 — 2026-11-28",
+    blocks: &[
+      DocBlock::Paragraph(
+        "集中收口已集成数据库的八项高价值能力缺口，补齐达梦 DM8 可视化建表改结构、Redis mTLS、OpenSearch 只读对象树、MongoDB 流式 --jsonArray 与 collMod、ES 多节点容错、ClickHouse 显式非事务 CSV 追加、Oracle 单连接 TCPS/Wallet 与 Doris / StarRocks 预设。",
+      ),
+      DocBlock::Bullets(&[
+        "达梦 DM8 可视化建表与改结构：生成单句独立 ALTER TABLE（RENAME COLUMN / DROP COLUMN / MODIFY / ADD COLUMN / RENAME TO），DEFAULT 置于 NOT NULL 之前，默认主键采用 BIGINT IDENTITY(1,1)，校验 128 字节标识符上限并在预览中明确提示逐条隐式提交。",
+        "Redis mTLS 客户端证书认证：单机、多哨兵（Sentinel 寻主与主节点）与 Cluster 模式统一支持 PEM 客户端证书与私钥双向 TLS 认证，单边缺件或不可读明确报错。",
+        "Elasticsearch / OpenSearch 多节点容错与只读降级：新增 seedNodes 多节点故障转移（探活与 GET/HEAD 遇网络故障或 502/503/504 自动切换，写请求发出后绝不重复提交，SSH 隧道锁定主节点）；OpenSearch 只读账号遇 403 自动降级至 _cat/indices + _cat/aliases 与 _alias 展示对象树。",
+        "MongoDB 流式 --jsonArray、聚合导出与 collMod 改索引：流式自动识别 NDJSON 与 --jsonArray 导入导出（单文档 20 MiB 防护与精确行号定位），支持聚合管道结果导出（递归拦截 $out/$merge/$where/$function/$accumulator）及带命令预览确认的隐藏索引与 TTL expireAfterSeconds 在线修改。",
+        "ClickHouse 非事务 CSV 追加、Oracle TCPS/Wallet 与分析库预设：ClickHouse 支持 HTTP FORMAT CSV 分批追加与逐行错误隔离（前端锁定分批模式并提示无事务不可回滚）；Oracle 支持单连接内联 TCPS 与 MY_WALLET_DIRECTORY（零全局 TNS_ADMIN 污染）；新增 Apache Doris / StarRocks 快捷预设并按能力探测稳固 TiDB / OceanBase 真库冒烟。",
+      ]),
+    ],
+  },
   DocSection {
     id: "v1-3-4",
     toc_label: "v1.3.4（2026-11-28）",
@@ -2189,7 +2223,7 @@ static ZH_CHANGELOG: DocPage = DocPage {
   slug: DocSlug::Changelog,
   locale: Locale::Zh,
   meta_title: "版本更新记录与发布说明 — DataOmni",
-  meta_description: "DataOmni v1.3.4、v1.3.3 与 v1.3.0 至 v1.0.0 正式版能力更新、架构安全加固、类 Excel 网格交互与配置文件前后向兼容说明。",
+  meta_description: "DataOmni v1.4.0、v1.3.4 与 v1.3.0 至 v1.0.0 正式版引擎缺口收口、安全加固、类 Excel 网格交互与配置文件前后向兼容说明。",
   breadcrumb_group: "版本发布",
   title: "版本更新记录",
   lead: "记录 DataOmni 每个正式版本面向用户的核心能力演进、安全加固里程碑与本地配置兼容保障。",
