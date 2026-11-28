@@ -1898,6 +1898,9 @@ export const zh = {
   'form.mongoAuth.x509': '客户端证书（X.509）',
   'form.mongoAuth.x509Hint': '用户名就是证书的主题，服务端要在 $external 里建好这个用户。在下面 TLS 证书那一组填客户端证书。',
   'form.esApiKeyHint': '填 Kibana 给的那一串（encoded），或 POST /_security/api_key 回的 id:api_key。和口令一样存进系统钥匙串。',
+  'form.esSeedNodes': '备用节点（可选）',
+  'form.esSeedNodesPlaceholder': 'es2.internal:9200, es3.internal:9200',
+  'form.esSeedNodesHint': '逗号或换行分隔；主节点不可达或返回 502/503/504 时按序故障转移（写请求不会重复提交；经 SSH 隧道时仅走主节点）。',
   'form.esApiKeyPlaceholder': '粘贴 API Key',
   'form.mongoAuthSourceHint': '用户所在的库，通常是 admin；不开认证时可以不填用户名。连接不绑定某个库，连上后能看到有权限的所有库。',
   'mongo.filter': '条件',
@@ -2473,6 +2476,7 @@ export const zh = {
   'error.backend.clickhouseWriteUnverified': '已经执行了，但执行后的核对对不上（期望 · 实际 = {detail}）。ClickHouse 没有事务，撤不回来：刷新看看实际是什么样。',
   'error.backend.clickhouseMalformedResult': 'ClickHouse 的回答有一行和表头对不上（行号: 字段数/列数 = {detail}），多半是服务端中途出了错而这里没认出来。重跑一次；还是这样，请把这条语句报给我们',
   'error.backend.esNoPermission': '这个账号没有列索引的权限，对象树列不出来（{detail}）。OpenSearch 的 read 不含 indices:admin/resolve/index，要再授予它；控制台里照样能查有权限的索引',
+  'error.backend.esSeedNodesInvalid': '备用节点地址格式无效：{detail}',
   'error.backend.mongoUpdateNotOperators': '「怎么改」要用 $set 这类操作符或者一条管道；写成一整个文档是替换，按条件修改不能这样用',
 
   // SQL 查询模板

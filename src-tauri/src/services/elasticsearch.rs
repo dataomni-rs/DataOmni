@@ -17,6 +17,8 @@ use crate::services::http_endpoint::{error_chain, EndpointError, HttpEndpoint};
 use crate::services::pool_registry::PoolRegistry;
 use reqwest::{Client, Method, StatusCode, Url};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -46,9 +48,13 @@ pub const ES_NO_PERMISSION: &str = "DATAOMNI_ES_NO_PERMISSION";
 pub const ES_SERVER_ERROR: &str = "DATAOMNI_ES_SERVER_ERROR";
 /// 连接串对应的连接不在（断开之后还有请求过来）
 pub const ES_NOT_CONNECTED: &str = "DATAOMNI_DB_SESSION_NOT_CONNECTED";
+/// 备用 seed 节点地址格式无效。冒号后面是出错的那一项
+pub const ES_SEED_NODES_INVALID: &str = "DATAOMNI_ES_SEED_NODES_INVALID";
 
 /// 连上的等待上限。和前端建立会话的 15 秒错开，让这里先报出原因
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// 多 seed 节点探测时单节点建连上限，避免第一台黑洞耗光整次连接预算
+const PER_SEED_CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
 
 /// 一次响应最多收这么多字节。`size: 10000` 加上大文档能到几百 MB，整份进 WebView 会把界面拖死；
 /// 到了就报错，让人把 `size` 或 `_source` 收小，而不是给半份 JSON
@@ -72,6 +78,7 @@ enum EsAuth {
 #[derive(Clone)]
 pub struct EsTarget {
   endpoint: HttpEndpoint,
+  seed_nodes: Option<String>,
   auth: EsAuth,
 }
 
@@ -85,8 +92,91 @@ impl EsTarget {
     } else {
       EsAuth::Basic { username: profile.username.clone(), password: profile.password.clone() }
     };
-    Self { endpoint: HttpEndpoint::from_profile(profile, tunnel_port), auth }
+    Self {
+      endpoint: HttpEndpoint::from_profile(profile, tunnel_port),
+      seed_nodes: profile.es_seed_nodes().map(str::to_string),
+      auth,
+    }
   }
+}
+
+/// 解析单个 ES 备用 seed 节点：`host:port`、`[ipv6]:port`、`[ipv6]` 或裸 `host`（默认沿用主端口）
+fn parse_seed_endpoint(raw: &str, default_port: u16) -> Result<(String, u16), String> {
+  let token = raw.trim();
+  if token.is_empty() {
+    return Err(format!("{ES_SEED_NODES_INVALID}: {raw}"));
+  }
+  let fallback_port = if default_port == 0 { 9200 } else { default_port };
+  if let Some(rest) = token.strip_prefix('[') {
+    let Some(end) = rest.find(']') else {
+      return Err(format!("{ES_SEED_NODES_INVALID}: {token}"));
+    };
+    let host = rest[..end].trim();
+    if host.is_empty() {
+      return Err(format!("{ES_SEED_NODES_INVALID}: {token}"));
+    }
+    let after = &rest[end + 1..];
+    if after.is_empty() {
+      return Ok((host.to_string(), fallback_port));
+    }
+    let Some(port_text) = after.strip_prefix(':') else {
+      return Err(format!("{ES_SEED_NODES_INVALID}: {token}"));
+    };
+    let port = port_text
+      .parse::<u16>()
+      .ok()
+      .filter(|port| *port > 0)
+      .ok_or_else(|| format!("{ES_SEED_NODES_INVALID}: {token}"))?;
+    return Ok((host.to_string(), port));
+  }
+  if token.matches(':').count() > 1 {
+    return Ok((token.to_string(), fallback_port));
+  }
+  if let Some((host, port_text)) = token.rsplit_once(':') {
+    let host = host.trim();
+    if host.is_empty() {
+      return Err(format!("{ES_SEED_NODES_INVALID}: {token}"));
+    }
+    let port = port_text
+      .trim()
+      .parse::<u16>()
+      .ok()
+      .filter(|port| *port > 0)
+      .ok_or_else(|| format!("{ES_SEED_NODES_INVALID}: {token}"))?;
+    return Ok((host.to_string(), port));
+  }
+  Ok((token.to_string(), fallback_port))
+}
+
+/// 合并主节点与 `options.seedNodes` 备用节点列表（逗号、分号或换行分隔），保序去重
+pub fn parse_seed_nodes(
+  primary_host: &str,
+  primary_port: u16,
+  extra: Option<&str>,
+) -> Result<Vec<(String, u16)>, String> {
+  let mut nodes = Vec::new();
+  let mut seen = HashSet::new();
+  let mut push = |host: String, port: u16| {
+    let key = (host.to_ascii_lowercase(), port);
+    if seen.insert(key) {
+      nodes.push((host, port));
+    }
+  };
+  let primary = primary_host.trim();
+  if !primary.is_empty() {
+    push(primary.to_string(), primary_port);
+  }
+  if let Some(extra) = extra {
+    for raw in extra.split([',', ';', '\n', '\r']) {
+      let trimmed = raw.trim();
+      if trimmed.is_empty() {
+        continue;
+      }
+      let (host, port) = parse_seed_endpoint(trimmed, primary_port)?;
+      push(host, port);
+    }
+  }
+  Ok(nodes)
 }
 
 /// 建 key 时 ES 回的是 `id`、`api_key` 与 `encoded`（前两者 `id:api_key` 的 base64），Kibana 只给
@@ -117,11 +207,23 @@ fn endpoint_error(error: EndpointError) -> String {
   }
 }
 
-/// 一个连接配置在后端的全部：reqwest 的客户端（它自己管着连接池）、根地址与凭据
+/// 一个连接配置在后端的全部：reqwest 的客户端（它自己管着连接池）、候选节点根地址列表、当前健康下标与凭据
 pub struct EsPool {
   client: Client,
-  base: Url,
+  bases: Vec<Url>,
+  active: AtomicUsize,
   auth: EsAuth,
+}
+
+fn is_failover_status(status: StatusCode) -> bool {
+  matches!(
+    status,
+    StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT
+  )
+}
+
+fn is_idempotent_read(method: &Method) -> bool {
+  matches!(*method, Method::GET | Method::HEAD)
 }
 
 impl EsPool {
@@ -136,24 +238,72 @@ impl EsPool {
     }
   }
 
-  /// 路径拼到根地址上，拼出来的必须还是这台服务端：`//别的主机/…` 在 URL 里是换主机，
+  /// 路径拼到指定节点根地址上，拼出来的必须还是这台服务端：`//别的主机/…` 在 URL 里是换主机，
   /// 而口令会跟着发过去
-  fn url(&self, path_and_query: &str) -> Result<Url, String> {
+  fn url_for(base: &Url, path_and_query: &str) -> Result<Url, String> {
     if !path_and_query.starts_with('/') || path_and_query.starts_with("//") {
       return Err(format!("{ES_REQUEST_INVALID}: {path_and_query}"));
     }
-    let url =
-      Url::parse(&format!("{}{}", self.base.as_str().trim_end_matches('/'), path_and_query))
-        .map_err(|error| format!("{ES_REQUEST_INVALID}: {path_and_query}: {error}"))?;
-    if url.host_str() != self.base.host_str()
-      || url.port_or_known_default() != self.base.port_or_known_default()
+    let url = Url::parse(&format!("{}{}", base.as_str().trim_end_matches('/'), path_and_query))
+      .map_err(|error| format!("{ES_REQUEST_INVALID}: {path_and_query}: {error}"))?;
+    if url.host_str() != base.host_str()
+      || url.port_or_known_default() != base.port_or_known_default()
     {
       return Err(format!("{ES_REQUEST_INVALID}: {path_and_query}"));
     }
     Ok(url)
   }
 
-  /// 发一次请求，响应体读到上限为止
+  #[cfg(test)]
+  fn url(&self, path_and_query: &str) -> Result<Url, String> {
+    let base = self.bases.first().ok_or_else(|| format!("{ES_UNREACHABLE}: no seed nodes"))?;
+    Self::url_for(base, path_and_query)
+  }
+
+  async fn send_once(
+    &self,
+    base: &Url,
+    method: Method,
+    path_and_query: &str,
+    body: Option<&(String, &'static str)>,
+    timeout: Duration,
+  ) -> Result<(StatusCode, String), SendFailure> {
+    let url = Self::url_for(base, path_and_query).map_err(SendFailure::Terminal)?;
+    let mut request = self.request(method, url).timeout(timeout);
+    if let Some((body, content_type)) = body {
+      request = request.header(reqwest::header::CONTENT_TYPE, *content_type).body(body.clone());
+    }
+    let mut response = match request.send().await {
+      Ok(resp) => resp,
+      Err(error) => {
+        let message = describe_error(&error, timeout);
+        if error.is_connect() {
+          return Err(SendFailure::ConnectFailed(message));
+        }
+        return Err(SendFailure::TransportFailed(message));
+      }
+    };
+    let status = response.status();
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+      .chunk()
+      .await
+      .map_err(|error| SendFailure::TransportFailed(describe_error(&error, timeout)))?
+    {
+      if bytes.len() + chunk.len() > MAX_RESPONSE_BYTES {
+        return Err(SendFailure::Terminal(format!(
+          "{ES_RESPONSE_TOO_LARGE}: {MAX_RESPONSE_BYTES}"
+        )));
+      }
+      bytes.extend_from_slice(&chunk);
+    }
+    Ok((status, String::from_utf8_lossy(&bytes).into_owned()))
+  }
+
+  /// 发一次请求，响应体读到上限为止。多 seed 节点故障转移规则：
+  /// - 建连阶段失败（`ConnectFailed`，请求字节尚未发出）：任何方法均可安全切下一个节点；
+  /// - 已发出的请求遇超时/传输中断或 `502`/`503`/`504`：仅对幂等读（`GET`/`HEAD`）切节点，
+  ///   绝不重复提交写请求（`POST`/`PUT`/`DELETE`）。
   async fn send(
     &self,
     method: Method,
@@ -161,47 +311,118 @@ impl EsPool {
     body: Option<(String, &'static str)>,
     timeout: Duration,
   ) -> Result<(StatusCode, String), String> {
-    let mut request = self.request(method, self.url(path_and_query)?).timeout(timeout);
-    if let Some((body, content_type)) = body {
-      request = request.header(reqwest::header::CONTENT_TYPE, content_type).body(body);
-    }
-    let mut response = request.send().await.map_err(|error| describe_error(&error, timeout))?;
-    let status = response.status();
-    let mut bytes = Vec::new();
-    while let Some(chunk) =
-      response.chunk().await.map_err(|error| describe_error(&error, timeout))?
-    {
-      if bytes.len() + chunk.len() > MAX_RESPONSE_BYTES {
-        return Err(format!("{ES_RESPONSE_TOO_LARGE}: {MAX_RESPONSE_BYTES}"));
+    let total = self.bases.len();
+    let start = self.active.load(Ordering::Relaxed) % total;
+    let can_retry_after_send = is_idempotent_read(&method);
+    let mut last_error: Option<String> = None;
+
+    for offset in 0..total {
+      let idx = (start + offset) % total;
+      let is_last = offset + 1 == total;
+      match self
+        .send_once(&self.bases[idx], method.clone(), path_and_query, body.as_ref(), timeout)
+        .await
+      {
+        Ok((status, response_body)) => {
+          if !is_last && can_retry_after_send && is_failover_status(status) {
+            log::warn!(
+              "elasticsearch node {} returned HTTP {}, failing over",
+              self.bases[idx],
+              status.as_u16()
+            );
+            continue;
+          }
+          self.active.store(idx, Ordering::Relaxed);
+          return Ok((status, response_body));
+        }
+        Err(SendFailure::Terminal(error)) => return Err(error),
+        Err(SendFailure::ConnectFailed(error)) => {
+          log::warn!("elasticsearch node {} connect failed: {error}", self.bases[idx]);
+          last_error = Some(error);
+        }
+        Err(SendFailure::TransportFailed(error)) => {
+          if !is_last && can_retry_after_send {
+            log::warn!(
+              "elasticsearch node {} transport failed: {error}, failing over",
+              self.bases[idx]
+            );
+            last_error = Some(error);
+            continue;
+          }
+          return Err(error);
+        }
       }
-      bytes.extend_from_slice(&chunk);
     }
-    Ok((status, String::from_utf8_lossy(&bytes).into_owned()))
+    Err(last_error.unwrap_or_else(|| format!("{ES_UNREACHABLE}: no healthy seed nodes")))
   }
 }
 
+enum SendFailure {
+  ConnectFailed(String),
+  TransportFailed(String),
+  Terminal(String),
+}
+
 /// 连上并 `GET /`：口令错在这一步报出来。只有索引读权限的用户在这里拿到 403（要 `monitor`）——
-/// 认证已经过了，照样算连上
+/// 认证已经过了，照样算连上。配置多 seed 节点时按序探测并在网络故障/5xx 时切至下一个健康节点
 pub async fn connect(target: EsTarget) -> Result<EsPool, String> {
+  let bases = if target.endpoint.tunnel_port.is_some() {
+    // 经 SSH 隧道仅转发主节点本地端口，绝不越过隧道直连备用节点
+    vec![target.endpoint.base_url().map_err(endpoint_error)?]
+  } else {
+    let nodes =
+      parse_seed_nodes(&target.endpoint.host, target.endpoint.port, target.seed_nodes.as_deref())?;
+    let mut urls = Vec::with_capacity(nodes.len());
+    for (host, port) in nodes {
+      let mut ep = target.endpoint.clone();
+      ep.host = host;
+      ep.port = port;
+      ep.tunnel_port = None;
+      urls.push(ep.base_url().map_err(endpoint_error)?);
+    }
+    urls
+  };
+
+  let per_node_timeout = if bases.len() > 1 { PER_SEED_CONNECT_TIMEOUT } else { CONNECT_TIMEOUT };
   let pool = EsPool {
-    client: target.endpoint.client(CONNECT_TIMEOUT, None).map_err(endpoint_error)?,
-    base: target.endpoint.base_url().map_err(endpoint_error)?,
+    client: target.endpoint.client(per_node_timeout, None).map_err(endpoint_error)?,
+    bases,
+    active: AtomicUsize::new(0),
     auth: target.auth.clone(),
   };
-  let (status, body) = pool
-    .send(Method::GET, "/", None, CONNECT_TIMEOUT)
-    .await
-    .map_err(|error| error.replacen(ES_TIMEOUT, ES_UNREACHABLE, 1))?;
-  match status {
-    StatusCode::UNAUTHORIZED => {
-      let code =
-        if matches!(pool.auth, EsAuth::ApiKey(_)) { ES_API_KEY_REJECTED } else { ES_AUTH_FAILED };
-      Err(format!("{code}: {}", error_reason(&body)))
+
+  let mut last_error: Option<String> = None;
+  for (idx, base) in pool.bases.iter().enumerate() {
+    match pool.send_once(base, Method::GET, "/", None, per_node_timeout).await {
+      Ok((status, body)) => match status {
+        StatusCode::UNAUTHORIZED => {
+          let code = if matches!(pool.auth, EsAuth::ApiKey(_)) {
+            ES_API_KEY_REJECTED
+          } else {
+            ES_AUTH_FAILED
+          };
+          return Err(format!("{code}: {}", error_reason(&body)));
+        }
+        StatusCode::FORBIDDEN => {
+          pool.active.store(idx, Ordering::Relaxed);
+          return Ok(pool);
+        }
+        status if status.is_success() && is_elasticsearch_root(&body) => {
+          pool.active.store(idx, Ordering::Relaxed);
+          return Ok(pool);
+        }
+        status if is_failover_status(status) && idx + 1 < pool.bases.len() => {
+          last_error = Some(format!("{ES_UNREACHABLE}: HTTP {}", status.as_u16()));
+        }
+        status => return Err(format!("{ES_NOT_ELASTICSEARCH}: HTTP {}", status.as_u16())),
+      },
+      Err(SendFailure::ConnectFailed(error) | SendFailure::TransportFailed(error)) => {
+        last_error = Some(error.replacen(ES_TIMEOUT, ES_UNREACHABLE, 1));
+      }
+      Err(SendFailure::Terminal(error)) => return Err(error),
     }
-    StatusCode::FORBIDDEN => Ok(pool),
-    status if status.is_success() && is_elasticsearch_root(&body) => Ok(pool),
-    status => Err(format!("{ES_NOT_ELASTICSEARCH}: HTTP {}", status.as_u16())),
   }
+  Err(last_error.unwrap_or_else(|| format!("{ES_UNREACHABLE}: no healthy seed nodes")))
 }
 
 /// `GET /` 的回答里有 `version.number`，Kibana 或别的 HTTP 服务没有
@@ -444,7 +665,8 @@ mod tests {
   fn pool(base: &str) -> EsPool {
     EsPool {
       client: Client::builder().no_proxy().build().unwrap(),
-      base: Url::parse(base).unwrap(),
+      bases: vec![Url::parse(base).unwrap()],
+      active: AtomicUsize::new(0),
       auth: EsAuth::Anonymous,
     }
   }
@@ -476,7 +698,8 @@ mod tests {
     });
     let pool = EsPool {
       client: Client::builder().no_proxy().build().unwrap(),
-      base: Url::parse(&format!("http://{address}")).unwrap(),
+      bases: vec![Url::parse(&format!("http://{address}")).unwrap()],
+      active: AtomicUsize::new(0),
       auth: EsAuth::Anonymous,
     };
     let error = pool.send(Method::GET, "/big", None, Duration::from_secs(20)).await.unwrap_err();
@@ -666,7 +889,8 @@ mod tests {
     });
     let pool = Arc::new(EsPool {
       client: Client::builder().no_proxy().build().unwrap(),
-      base: Url::parse(&format!("http://{addr}")).unwrap(),
+      bases: vec![Url::parse(&format!("http://{addr}")).unwrap()],
+      active: AtomicUsize::new(0),
       auth: EsAuth::Anonymous,
     });
     (pool, task)
@@ -752,5 +976,167 @@ mod tests {
       format!("{ES_NO_PERMISSION}: no permissions for [indices:admin/resolve/index]")
     );
     t4.abort();
+  }
+
+  #[test]
+  fn parse_seed_nodes_dedups_supports_ipv6_and_rejects_invalid() {
+    let nodes = parse_seed_nodes(
+      "es1.internal",
+      9200,
+      Some("es2.internal:9201, es3.internal\n[::1]:9202;ES1.INTERNAL:9200"),
+    )
+    .expect("parse seeds");
+    assert_eq!(
+      nodes,
+      vec![
+        ("es1.internal".to_string(), 9200),
+        ("es2.internal".to_string(), 9201),
+        ("es3.internal".to_string(), 9200),
+        ("::1".to_string(), 9202),
+      ]
+    );
+    assert!(parse_seed_nodes("127.0.0.1", 9200, Some("bad:99999"))
+      .expect_err("port overflow")
+      .starts_with(ES_SEED_NODES_INVALID));
+    assert!(parse_seed_nodes("127.0.0.1", 9200, Some(":9200"))
+      .expect_err("missing host")
+      .starts_with(ES_SEED_NODES_INVALID));
+  }
+
+  async fn spawn_counted_mock_es<F>(
+    handler: F,
+  ) -> (u16, Arc<AtomicUsize>, tokio::task::JoinHandle<()>)
+  where
+    F: Fn(&str, &str) -> (u16, String) + Send + Sync + 'static,
+  {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_clone = Arc::clone(&hits);
+    let handler = Arc::new(handler);
+    let task = tokio::spawn(async move {
+      loop {
+        let Ok((mut socket, _)) = listener.accept().await else { break };
+        let h = Arc::clone(&handler);
+        let c = Arc::clone(&hits_clone);
+        tokio::spawn(async move {
+          let mut buf = vec![0u8; 4096];
+          let Ok(n) = socket.read(&mut buf).await else { return };
+          if n == 0 {
+            return;
+          }
+          c.fetch_add(1, Ordering::SeqCst);
+          let req = String::from_utf8_lossy(&buf[..n]);
+          let mut parts = req.lines().next().unwrap_or("").split_whitespace();
+          let method = parts.next().unwrap_or("GET");
+          let path = parts.next().unwrap_or("/");
+          let (status, body) = h(method, path);
+          let reason = match status {
+            200 => "OK",
+            503 => "Service Unavailable",
+            _ => "Error",
+          };
+          let resp = format!(
+            "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+          );
+          let _ = socket.write_all(resp.as_bytes()).await;
+        });
+      }
+    });
+    (port, hits, task)
+  }
+
+  #[tokio::test]
+  async fn multi_seed_connect_and_reads_fail_over_while_writes_never_duplicate_after_send() {
+    // 1) 首节点端口关闭时，connect 自动切至备用节点成功
+    let dead_port = {
+      let tmp = std::net::TcpListener::bind("127.0.0.1:0").expect("bind dead");
+      tmp.local_addr().expect("addr").port()
+    };
+    let (backup_port, backup_hits, backup_task) = spawn_counted_mock_es(|_m, path| match path {
+      "/" => (200, r#"{"name":"n2","version":{"number":"8.15.0"}}"#.into()),
+      "/_cluster/health" => (200, r#"{"status":"green"}"#.into()),
+      _ => (200, r#"{"ok":true}"#.into()),
+    })
+    .await;
+
+    let mut cfg = profile("", "", false);
+    cfg.port = dead_port;
+    cfg
+      .options
+      .insert(crate::models::ES_SEED_NODES_OPTION.to_string(), format!("127.0.0.1:{backup_port}"));
+    let pool =
+      Arc::new(connect(EsTarget::from_profile(&cfg, None)).await.expect("failover connect"));
+    assert_eq!(pool.active.load(Ordering::Relaxed), 1);
+    let resp = run(
+      Arc::clone(&pool),
+      EsRequest {
+        method: "GET".into(),
+        path: "/_cluster/health".into(),
+        body: None,
+        ndjson: false,
+        timeout: Duration::from_secs(3),
+      },
+    )
+    .await
+    .expect("read on backup");
+    assert_eq!(resp.status, 200);
+    assert!(backup_hits.load(Ordering::SeqCst) >= 2);
+    backup_task.abort();
+
+    // 2) 首节点对 POST 返回 503（已送达服务端）时，写请求绝不重复提交至次节点；
+    //    而 GET 遇到 503 时则自动切至健康次节点
+    let (flaky_port, flaky_hits, flaky_task) =
+      spawn_counted_mock_es(|_m, _p| (503, r#"{"error":{"reason":"node overloaded"}}"#.into()))
+        .await;
+    let (healthy_port, healthy_hits, healthy_task) =
+      spawn_counted_mock_es(|_m, _p| (200, r#"{"result":"healthy"}"#.into())).await;
+
+    let two_node_pool = Arc::new(EsPool {
+      client: Client::builder().no_proxy().build().unwrap(),
+      bases: vec![
+        Url::parse(&format!("http://127.0.0.1:{flaky_port}")).unwrap(),
+        Url::parse(&format!("http://127.0.0.1:{healthy_port}")).unwrap(),
+      ],
+      active: AtomicUsize::new(0),
+      auth: EsAuth::Anonymous,
+    });
+
+    let write_resp = run(
+      Arc::clone(&two_node_pool),
+      EsRequest {
+        method: "POST".into(),
+        path: "/books/_doc".into(),
+        body: Some(r#"{"title":"a"}"#.into()),
+        ndjson: false,
+        timeout: Duration::from_secs(3),
+      },
+    )
+    .await
+    .expect("write returns 503 directly");
+    assert_eq!(write_resp.status, 503);
+    assert_eq!(flaky_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(healthy_hits.load(Ordering::SeqCst), 0, "write must NEVER duplicate to backup node");
+
+    let read_resp = run(
+      Arc::clone(&two_node_pool),
+      EsRequest {
+        method: "GET".into(),
+        path: "/books/_search".into(),
+        body: None,
+        ndjson: false,
+        timeout: Duration::from_secs(3),
+      },
+    )
+    .await
+    .expect("GET fails over on 503");
+    assert_eq!(read_resp.status, 200);
+    assert_eq!(healthy_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(two_node_pool.active.load(Ordering::Relaxed), 1);
+
+    flaky_task.abort();
+    healthy_task.abort();
   }
 }

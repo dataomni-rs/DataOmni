@@ -48,7 +48,7 @@ import {
 } from '../utils/sshTunnel';
 import { connectionNameFromFile, databaseFileExtensions, isFileDatabase } from '../utils/databaseFiles';
 import { isMongoSrv, isMongoX509, withMongoSrv, withMongoX509 } from '../utils/mongoConnection';
-import { isEsApiKey, withEsApiKey } from '../utils/esConnection';
+import { ES_SEED_NODES_OPTION, isEsApiKey, withEsApiKey, withEsSeedNodes } from '../utils/esConnection';
 import { ORACLE_DEFAULT_SERVICE, isOracleSid, withOracleSid } from '../utils/oracleConnection';
 import { isNeo4jRouting, withNeo4jRouting } from '../utils/neo4jConnection';
 import {
@@ -933,23 +933,46 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
                 )}
 
                 {formData.db_type === DatabaseType.Elasticsearch && (
-                  <div>
-                    <label htmlFor="es-auth" className="block text-sm font-medium text-fg mb-1">
-                      {t('form.mongoAuth')}
-                    </label>
-                    <select
-                      id="es-auth"
-                      value={esApiKey ? 'apiKey' : 'password'}
-                      onChange={(event) => {
-                        const enabled = event.target.value === 'apiKey';
-                        setFormData((previous) => ({ ...previous, ...withEsApiKey(previous, enabled) }));
-                      }}
-                      className="w-full px-3 py-2 border border-line-strong rounded-control focus:outline-none focus:ring-2 focus:ring-accent"
-                    >
-                      <option value="password">{t('form.mongoAuth.password')}</option>
-                      <option value="apiKey">API Key</option>
-                    </select>
-                    {esApiKey && <p className="text-xs text-fg-muted mt-1">{t('form.esApiKeyHint')}</p>}
+                  <div className="space-y-3">
+                    <div>
+                      <label htmlFor="es-auth" className="block text-sm font-medium text-fg mb-1">
+                        {t('form.mongoAuth')}
+                      </label>
+                      <select
+                        id="es-auth"
+                        value={esApiKey ? 'apiKey' : 'password'}
+                        onChange={(event) => {
+                          const enabled = event.target.value === 'apiKey';
+                          setFormData((previous) => ({ ...previous, ...withEsApiKey(previous, enabled) }));
+                        }}
+                        className="w-full px-3 py-2 border border-line-strong rounded-control focus:outline-none focus:ring-2 focus:ring-accent"
+                      >
+                        <option value="password">{t('form.mongoAuth.password')}</option>
+                        <option value="apiKey">API Key</option>
+                      </select>
+                      {esApiKey && <p className="text-xs text-fg-muted mt-1">{t('form.esApiKeyHint')}</p>}
+                    </div>
+                    <div>
+                      <label htmlFor="es-seed-nodes" className="block text-sm font-medium text-fg mb-1">
+                        {t('form.esSeedNodes')}
+                      </label>
+                      <input
+                        id="es-seed-nodes"
+                        type="text"
+                        value={formData.options?.[ES_SEED_NODES_OPTION] ?? ''}
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          setFormData((previous) => ({
+                            ...previous,
+                            options: withEsSeedNodes(previous.options, value)
+                          }));
+                        }}
+                        placeholder={t('form.esSeedNodesPlaceholder')}
+                        className="w-full px-3 py-2 border border-line-strong rounded-control focus:outline-none focus:ring-2 focus:ring-accent"
+                        {...PLAIN_TEXT_INPUT}
+                      />
+                      <p className="text-xs text-fg-muted mt-1">{t('form.esSeedNodesHint')}</p>
+                    </div>
                   </div>
                 )}
 

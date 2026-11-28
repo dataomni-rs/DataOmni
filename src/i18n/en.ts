@@ -1887,6 +1887,9 @@ export const en: Translations = {
   'form.mongoAuth.x509': 'Client certificate (X.509)',
   'form.mongoAuth.x509Hint': 'The username is the certificate subject, and the server needs that user in $external. Fill in the client certificate in the TLS certificates group below.',
   'form.esApiKeyHint': 'Paste the encoded key Kibana shows, or the id:api_key pair returned by POST /_security/api_key. Like a password, it is stored in the system keychain.',
+  'form.esSeedNodes': 'Backup seed nodes (optional)',
+  'form.esSeedNodesPlaceholder': 'es2.internal:9200, es3.internal:9200',
+  'form.esSeedNodesHint': 'Comma- or newline-separated; fails over in order on unreachable nodes or 502/503/504 (write requests are never duplicated; SSH tunnel uses the primary node only).',
   'form.esApiKeyPlaceholder': 'Paste the API key',
   'form.mongoAuthSourceHint': 'The database the user is defined in, usually admin. Leave the username empty if the server has no authentication. The connection is not bound to one database: every database you have access to is listed.',
   'mongo.filter': 'Filter',
@@ -2462,6 +2465,7 @@ export const en: Translations = {
   'error.backend.clickhouseWriteUnverified': 'It ran, but the check afterwards did not match (expected · actual = {detail}). ClickHouse has no transaction, so it cannot be undone: refresh to see the actual state.',
   'error.backend.clickhouseMalformedResult': 'A row in the ClickHouse response does not match its header (row: fields/columns = {detail}); most likely the server failed midway and it was not recognised. Run it again; if it keeps happening, please report the statement',
   'error.backend.esNoPermission': 'This account may not list indices, so the object tree is empty ({detail}). On OpenSearch, read does not include indices:admin/resolve/index — grant it as well; the console still works for the indices it can read',
+  'error.backend.esSeedNodesInvalid': 'Invalid backup seed node address: {detail}',
   'error.backend.mongoUpdateNotOperators': 'The update must use operators such as $set, or a pipeline. A whole document is a replacement, which an update of matching documents cannot do',
 
   'templates.open': 'SQL templates',

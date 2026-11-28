@@ -12,6 +12,8 @@ pub const MONGO_X509: &str = "MONGODB-X509";
 pub const ES_AUTH_OPTION: &str = "auth";
 /// 拿 API Key 登录：口令那一格存的是 key，用户名不用
 pub const ES_API_KEY: &str = "apiKey";
+/// Elasticsearch / OpenSearch 备用 seed 节点列表（逗号、分号或换行分隔，支持 `host:port`、`[ipv6]:port` 或裸 `host`）
+pub const ES_SEED_NODES_OPTION: &str = "seedNodes";
 /// `options` 里的键：Oracle 怎么找实例。只认 [`ORACLE_SID`]，不设就是服务名（Easy Connect）
 pub const ORACLE_CONNECT_BY_OPTION: &str = "connectBy";
 /// 按 SID 连：`database` 那一格填的是 SID
@@ -466,6 +468,14 @@ impl ConnectionProfile {
   pub fn es_api_key(&self) -> bool {
     self.db_type == DatabaseType::Elasticsearch
       && self.options.get(ES_AUTH_OPTION).is_some_and(|value| value == ES_API_KEY)
+  }
+
+  /// Elasticsearch / OpenSearch 备用 seed 节点原始字符串（未填返回 None）
+  pub fn es_seed_nodes(&self) -> Option<&str> {
+    if self.db_type != DatabaseType::Elasticsearch {
+      return None;
+    }
+    self.options.get(ES_SEED_NODES_OPTION).map(String::as_str).filter(|s| !s.trim().is_empty())
   }
 
   /// Oracle 按 SID 连，不按服务名。老库（11g 及以前）与一些只登记了 SID 的监听只认这种

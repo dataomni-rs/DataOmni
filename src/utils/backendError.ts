@@ -202,6 +202,7 @@ const MESSAGES: Readonly<Record<string, TranslationKey>> = {
   DATAOMNI_ES_REQUEST_INVALID: 'error.backend.esRequestInvalid',
   DATAOMNI_ES_SERVER_ERROR: 'error.backend.esServerError',
   DATAOMNI_ES_NO_PERMISSION: 'error.backend.esNoPermission',
+  DATAOMNI_ES_SEED_NODES_INVALID: 'error.backend.esSeedNodesInvalid',
   DATAOMNI_CLICKHOUSE_AUTH_FAILED: 'error.backend.clickhouseAuthFailed',
   DATAOMNI_CLICKHOUSE_UNREACHABLE: 'error.backend.clickhouseUnreachable',
   DATAOMNI_CLICKHOUSE_NOT_CLICKHOUSE: 'error.backend.clickhouseNotClickhouse',
