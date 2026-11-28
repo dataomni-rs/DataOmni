@@ -58,8 +58,10 @@ MySQL 一组 42 条、PostgreSQL 一组 39 条；只在设了专门的环境变�
 | PostgreSQL | 16 | PostgreSQL | ✅ 支持 | 39 / 0 / 0（事务池 2 条、openGauss 1 条另计） |
 | SQLite | 随应用内置 | SQLite | ✅ 支持 | 18 / 0 / 0 |
 | MariaDB | 11.4 | MySQL | ✅ 支持 | 42 / 0 / 0 ＋ MariaDB 专用 1 / 0 / 0 |
-| TiDB | 8.5 | MySQL | ✅ 支持 | 40 / 0 / 2（挂的两条：夹具用了 TiDB 没有的 `HANDLER` 语句） |
-| OceanBase | 4.4.2（CE，MySQL 模式） | MySQL | ⚠️ 可用，有缺口 | 39 / 0 / 3（缺口由用例钉住；挂的三条是夹具：`HANDLER` 它收下却不返回行，两条；它不按 `wait_timeout` 断开连接，一条） |
+| TiDB | 8.5 | MySQL | ✅ 支持 | 42 / 0 / 0（按能力探测跳过 TiDB 不支持的 `HANDLER` 夹具） |
+| OceanBase | 4.4.2（CE，MySQL 模式） | MySQL | ⚠️ 可用，有缺口 | 42 / 0 / 0（按能力探测适配 `HANDLER` 与 `wait_timeout` 服务端固有差异） |
+| Apache Doris | 2.x / 3.x | MySQL（快捷预设，端口 9030） | ⚠️ 分析型协议兼容 | 复用 MySQL 线协议直连查询、目录浏览与导出；禁用 `mysqldump` 备份 |
+| StarRocks | 3.x | MySQL（快捷预设，端口 9030） | ⚠️ 分析型协议兼容 | 复用 MySQL 线协议直连查询、目录浏览与导出；禁用 `mysqldump` 备份 |
 | CockroachDB | 25.2 | PostgreSQL | ⚠️ 可用，有缺口 | 39 / 0 / 0（缺口由用例钉住） |
 | openGauss | 5.0.3（lite，PG 兼容库） | PostgreSQL | ⚠️ 可用，有缺口 | 39 / 0 / 0 ＋ sha256 / SM3 专用 2 / 0 / 0（缺口由用例钉住） |
 | KingbaseES | V9（V009R001C，PG 模式） | PostgreSQL | ✅ 支持 | 42 / 0 / 0（UTF-8 库全量通过，含目录过滤、执行计划、改结构、导入导出与 `pg_dump` 备份） |

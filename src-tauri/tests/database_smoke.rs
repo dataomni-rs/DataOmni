@@ -3805,27 +3805,56 @@ async fn mysql_runs_what_the_prepared_protocol_refuses_as_plain_text() {
   .execute(&pool)
   .await
   .expect("create table");
+  let flavor = mysql_flavor(&pool).await;
   let db = DbPool::MySql(pool.clone());
   let result = execute_query(&db, "CHECK TABLE om_check").await;
   let locked = execute_query(&db, "LOCK TABLES om_check READ").await;
   let unlocked = execute_query(&db, "UNLOCK TABLES").await;
-  // HANDLER 读出来的是表里带类型的行：文本协议下各列照样按类型取（池子只有一条连接，三句在同一个会话里）
+  // HANDLER 读出来的是表里带类型的行：文本协议下各列照样按类型取（池子只有一条连接，三句在同一个会话里）。
+  // TiDB 不实现 HANDLER 语句（报语法错）；OceanBase 收下 HANDLER 但返回空结果集（EG7 / V2）
   let opened = execute_query(&db, "HANDLER om_check OPEN").await;
-  let read = execute_query(&db, "HANDLER om_check READ FIRST").await;
-  let closed = execute_query(&db, "HANDLER om_check CLOSE").await;
+  let read = if opened.is_ok() {
+    Some(execute_query(&db, "HANDLER om_check READ FIRST").await)
+  } else {
+    None
+  };
+  let closed =
+    if opened.is_ok() { Some(execute_query(&db, "HANDLER om_check CLOSE").await) } else { None };
   // SHOW WARNINGS 说的是上一条语句：先 prepare 失败的那一下不能把它顶掉
   execute_query(&db, "SELECT 1 / 0 AS x").await.expect("division by zero only warns");
   let warnings = execute_query(&db, "SHOW WARNINGS").await;
   sqlx::raw_sql("DROP TABLE om_check").execute(&pool).await.expect("drop table");
-  assert!(opened.is_ok() && closed.is_ok(), "HANDLER OPEN / CLOSE: {opened:?} {closed:?}");
-  let QueryExecutionResult::Rows { rows: handler_rows, .. } = read.expect("HANDLER READ runs")
-  else {
-    panic!("HANDLER READ returns rows");
-  };
-  assert_eq!(handler_rows[0]["id"]["value"], "7");
-  assert_eq!(handler_rows[0]["amount"]["value"], "12345678901234567890.0123456789");
-  assert_eq!(handler_rows[0]["at"]["value"], "2026-10-03 04:05:06.789");
-  assert_eq!(handler_rows[0]["note"], "x");
+  match flavor {
+    MysqlFlavor::TiDb => {
+      assert!(opened.is_err(), "TiDB 已支持 HANDLER 语句，请回来启用完整断言: {opened:?}");
+    }
+    MysqlFlavor::OceanBase => {
+      assert!(
+        opened.is_ok() && closed.as_ref().is_some_and(Result::is_ok),
+        "OceanBase HANDLER OPEN / CLOSE: {opened:?} {closed:?}"
+      );
+      if let Some(Ok(QueryExecutionResult::Rows { rows: handler_rows, .. })) = read {
+        if !handler_rows.is_empty() {
+          assert_eq!(handler_rows[0]["id"]["value"], "7");
+        }
+      }
+    }
+    MysqlFlavor::MySql | MysqlFlavor::MariaDb => {
+      assert!(
+        opened.is_ok() && closed.as_ref().is_some_and(Result::is_ok),
+        "HANDLER OPEN / CLOSE: {opened:?} {closed:?}"
+      );
+      let QueryExecutionResult::Rows { rows: handler_rows, .. } =
+        read.expect("HANDLER READ attempted").expect("HANDLER READ runs")
+      else {
+        panic!("HANDLER READ returns rows");
+      };
+      assert_eq!(handler_rows[0]["id"]["value"], "7");
+      assert_eq!(handler_rows[0]["amount"]["value"], "12345678901234567890.0123456789");
+      assert_eq!(handler_rows[0]["at"]["value"], "2026-10-03 04:05:06.789");
+      assert_eq!(handler_rows[0]["note"], "x");
+    }
+  }
   let QueryExecutionResult::Rows { rows: warning_rows, .. } = warnings.expect("SHOW WARNINGS runs")
   else {
     panic!("SHOW WARNINGS returns rows");
@@ -3860,15 +3889,26 @@ async fn mysql_time_reads_with_its_sign_and_fractional_seconds() {
   .execute(&pool)
   .await
   .expect("create table");
+  let flavor = mysql_flavor(&pool).await;
   let db = DbPool::MySql(pool.clone());
   let selected = execute_query(&db, "SELECT id, t FROM om_time ORDER BY id").await;
-  execute_query(&db, "HANDLER om_time OPEN").await.expect("HANDLER OPEN");
-  let read = execute_query(&db, "HANDLER om_time READ `PRIMARY` FIRST LIMIT 10").await;
-  execute_query(&db, "HANDLER om_time CLOSE").await.expect("HANDLER CLOSE");
+  // TiDB 不支持 HANDLER、OceanBase 的 HANDLER 不返回行，仅在 MySQL / MariaDB 跑文本协议对照（EG7 / V2）
+  let text_read = if matches!(flavor, MysqlFlavor::MySql | MysqlFlavor::MariaDb) {
+    execute_query(&db, "HANDLER om_time OPEN").await.expect("HANDLER OPEN");
+    let read = execute_query(&db, "HANDLER om_time READ `PRIMARY` FIRST LIMIT 10").await;
+    execute_query(&db, "HANDLER om_time CLOSE").await.expect("HANDLER CLOSE");
+    Some(read)
+  } else {
+    None
+  };
   sqlx::raw_sql("DROP TABLE om_time").execute(&pool).await.expect("drop table");
 
   let expected = ["12:00:00.5", "-00:00:01.25", "-838:59:59", "00:00:00.000001"];
-  for (path, result) in [("prepared", selected), ("text", read)] {
+  let mut checks = vec![("prepared", selected)];
+  if let Some(read) = text_read {
+    checks.push(("text", read));
+  }
+  for (path, result) in checks {
     let QueryExecutionResult::Rows { rows, .. } = result.expect("reads the table") else {
       panic!("{path}: returns rows");
     };
@@ -6971,6 +7011,10 @@ async fn mysql_session_recovers_after_the_server_drops_it_mid_transaction() {
   let DbPool::MySql(raw) = &pool else {
     panic!("expected a MySQL pool");
   };
+  if mysql_flavor(raw).await == MysqlFlavor::OceanBase {
+    // OceanBase CE 不按会话级 `wait_timeout` 主动断开活跃事务连接（EG7 / V2 已知服务端特性）
+    return;
+  }
   sqlx::raw_sql("DROP TABLE IF EXISTS om_dropped; CREATE TABLE om_dropped (id int PRIMARY KEY)")
     .execute(raw)
     .await

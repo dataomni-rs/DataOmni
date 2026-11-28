@@ -1337,6 +1337,8 @@ export const en: Translations = {
   'form.db.viaProtocol': 'Connects over the {protocol} protocol',
   'form.db.gapsTag': 'Gaps',
   'form.db.gaps.cockroachdb': 'A few things do not work on CockroachDB: triggers cannot be read on the structure page, and errors carry no position or table name.',
+  'form.db.gaps.doris': 'Apache Doris connects over the MySQL protocol (default port 9030): as an OLAP engine, mysqldump backup is disabled and DDL/transaction semantics differ from MySQL.',
+  'form.db.gaps.starrocks': 'StarRocks connects over the MySQL protocol (default port 9030): as an OLAP engine, mysqldump backup is disabled and DDL/transaction semantics differ from MySQL.',
   'form.db.sqlserver.desc': 'Microsoft\'s relational database',
   'form.db.pendingFeatures': '{database} support is arriving in stages. Not available yet: {features}.',
   'form.db.gapsByDesign': '{database} has no general transactions, so these are left out by design: {features}. The table data view edits one row at a time, counting the whole row before committing and checking again after.',

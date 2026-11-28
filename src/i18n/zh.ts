@@ -1364,6 +1364,8 @@ export const zh = {
   'form.db.viaProtocol': '按 {protocol} 协议连接',
   'form.db.gapsTag': '有缺口',
   'form.db.gaps.cockroachdb': 'CockroachDB 上有几项用不了：结构页读不到触发器；错误信息里没有出错位置和表名。',
+  'form.db.gaps.doris': 'Apache Doris 经 MySQL 协议（默认 9030）直连：作为分析型引擎不走 mysqldump 备份，也不同于标准 OLTP 事务/DDL 语义。',
+  'form.db.gaps.starrocks': 'StarRocks 经 MySQL 协议（默认 9030）直连：作为分析型引擎不走 mysqldump 备份，也不同于标准 OLTP 事务/DDL 语义。',
   'form.db.sqlserver.desc': '微软的关系型数据库',
   'form.db.pendingFeatures': '{database} 还在分阶段接入，这些暂时还用不了：{features}。',
   'form.db.gapsByDesign': '{database} 没有通用事务，这一版有意不做：{features}。表数据页一次改一行，提交前按整行数一遍、提交后再核对。',

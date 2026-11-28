@@ -290,6 +290,12 @@ function mapDbeaverEngine(provider: string, driver: string): MappedEngine | null
   if (combined.includes('tidb')) {
     return { dbType: DatabaseType.MySQL, preset: 'tidb' };
   }
+  if (combined.includes('doris')) {
+    return { dbType: DatabaseType.MySQL, preset: 'doris' };
+  }
+  if (combined.includes('starrocks')) {
+    return { dbType: DatabaseType.MySQL, preset: 'starrocks' };
+  }
   if (combined.includes('maria')) {
     return { dbType: DatabaseType.MySQL, preset: 'mariadb' };
   }
