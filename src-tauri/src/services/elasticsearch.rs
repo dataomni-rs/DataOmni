@@ -253,12 +253,33 @@ struct Named {
   name: String,
 }
 
+#[derive(Deserialize)]
+struct CatIndexRow {
+  index: String,
+}
+
+#[derive(Deserialize)]
+struct CatAliasRow {
+  alias: String,
+}
+
+#[derive(Deserialize)]
+struct IndexAliasesEntry {
+  #[serde(default)]
+  aliases: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
 /// 索引、别名、数据流。`_resolve/index` 只要索引的读权限（`_cat/indices` 要 `monitor`），
-/// 默认不含隐藏的——数据流的后备索引 `.ds-…` 与系统索引都是隐藏的
+/// 默认不含隐藏的——数据流的后备索引 `.ds-…` 与系统索引都是隐藏的。
+///
+/// OpenSearch 的只读角色默认不含 `indices:admin/resolve/index`，遇 `403` 时依次降级：
+/// 1. `GET /_cat/indices?format=json&h=index` + `GET /_cat/aliases?format=json&h=alias`（单侧 403 独立忽略）；
+/// 2. 两者皆 `403` 时回退 `GET /_alias` 解析索引与嵌套别名；
+/// 3. 全部 `403` 才返回原 `ES_NO_PERMISSION`。
 pub async fn list_objects(pool: Arc<EsPool>, timeout: Duration) -> Result<Vec<EsObject>, String> {
   let (status, body) = pool.send(Method::GET, "/_resolve/index/*", None, timeout).await?;
   if status == StatusCode::FORBIDDEN {
-    return Err(format!("{ES_NO_PERMISSION}: {}", error_reason(&body)));
+    return fallback_list_objects(&pool, timeout, &body).await;
   }
   if !status.is_success() {
     return Err(format!("{ES_SERVER_ERROR}: HTTP {}: {}", status.as_u16(), error_reason(&body)));
@@ -266,6 +287,91 @@ pub async fn list_objects(pool: Arc<EsPool>, timeout: Duration) -> Result<Vec<Es
   let resolved: Resolved =
     serde_json::from_str(&body).map_err(|error| format!("{ES_SERVER_ERROR}: {error}"))?;
   Ok(objects_of(resolved))
+}
+
+async fn fallback_list_objects(
+  pool: &EsPool,
+  timeout: Duration,
+  resolve_403_body: &str,
+) -> Result<Vec<EsObject>, String> {
+  let mut indices = std::collections::BTreeSet::new();
+  let mut aliases = std::collections::BTreeSet::new();
+  let mut cat_succeeded = false;
+
+  let (idx_status, idx_body) =
+    pool.send(Method::GET, "/_cat/indices?format=json&h=index", None, timeout).await?;
+  if idx_status.is_success() {
+    let rows: Vec<CatIndexRow> =
+      serde_json::from_str(&idx_body).map_err(|error| format!("{ES_SERVER_ERROR}: {error}"))?;
+    for row in rows {
+      if !row.index.is_empty() {
+        indices.insert(row.index);
+      }
+    }
+    cat_succeeded = true;
+  } else if idx_status != StatusCode::FORBIDDEN {
+    return Err(format!(
+      "{ES_SERVER_ERROR}: HTTP {}: {}",
+      idx_status.as_u16(),
+      error_reason(&idx_body)
+    ));
+  }
+
+  let (alias_status, alias_body) =
+    pool.send(Method::GET, "/_cat/aliases?format=json&h=alias", None, timeout).await?;
+  if alias_status.is_success() {
+    let rows: Vec<CatAliasRow> =
+      serde_json::from_str(&alias_body).map_err(|error| format!("{ES_SERVER_ERROR}: {error}"))?;
+    for row in rows {
+      if !row.alias.is_empty() {
+        aliases.insert(row.alias);
+      }
+    }
+    cat_succeeded = true;
+  } else if alias_status != StatusCode::FORBIDDEN && !cat_succeeded {
+    return Err(format!(
+      "{ES_SERVER_ERROR}: HTTP {}: {}",
+      alias_status.as_u16(),
+      error_reason(&alias_body)
+    ));
+  }
+
+  if cat_succeeded {
+    return Ok(objects_of(Resolved {
+      indices: indices.into_iter().map(|name| Named { name }).collect(),
+      aliases: aliases.into_iter().map(|name| Named { name }).collect(),
+      data_streams: Vec::new(),
+    }));
+  }
+
+  let (raw_alias_status, raw_alias_body) = pool.send(Method::GET, "/_alias", None, timeout).await?;
+  if raw_alias_status == StatusCode::FORBIDDEN {
+    return Err(format!("{ES_NO_PERMISSION}: {}", error_reason(resolve_403_body)));
+  }
+  if !raw_alias_status.is_success() {
+    return Err(format!(
+      "{ES_SERVER_ERROR}: HTTP {}: {}",
+      raw_alias_status.as_u16(),
+      error_reason(&raw_alias_body)
+    ));
+  }
+  let map: std::collections::BTreeMap<String, IndexAliasesEntry> =
+    serde_json::from_str(&raw_alias_body).map_err(|error| format!("{ES_SERVER_ERROR}: {error}"))?;
+  for (index_name, entry) in map {
+    if !index_name.is_empty() {
+      indices.insert(index_name);
+    }
+    for alias_name in entry.aliases.into_keys() {
+      if !alias_name.is_empty() {
+        aliases.insert(alias_name);
+      }
+    }
+  }
+  Ok(objects_of(Resolved {
+    indices: indices.into_iter().map(|name| Named { name }).collect(),
+    aliases: aliases.into_iter().map(|name| Named { name }).collect(),
+    data_streams: Vec::new(),
+  }))
 }
 
 /// 点号开头的不进树：ES 把它们标成隐藏、本来就不在回答里；OpenSearch 的系统索引
@@ -522,5 +628,129 @@ mod tests {
       ),
       "unable to authenticate"
     );
+  }
+
+  async fn spawn_mock_es_routes<F>(handler: F) -> (Arc<EsPool>, tokio::task::JoinHandle<()>)
+  where
+    F: Fn(&str) -> (u16, String) + Send + Sync + 'static,
+  {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handler = Arc::new(handler);
+    let task = tokio::spawn(async move {
+      loop {
+        let Ok((mut socket, _)) = listener.accept().await else { break };
+        let h = Arc::clone(&handler);
+        tokio::spawn(async move {
+          let mut buf = vec![0u8; 4096];
+          let Ok(n) = socket.read(&mut buf).await else { return };
+          if n == 0 {
+            return;
+          }
+          let req = String::from_utf8_lossy(&buf[..n]);
+          let path = req.lines().next().and_then(|l| l.split_whitespace().nth(1)).unwrap_or("/");
+          let (status, body) = h(path);
+          let reason = match status {
+            200 => "OK",
+            403 => "Forbidden",
+            _ => "Error",
+          };
+          let resp = format!(
+            "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+          );
+          let _ = socket.write_all(resp.as_bytes()).await;
+        });
+      }
+    });
+    let pool = Arc::new(EsPool {
+      client: Client::builder().no_proxy().build().unwrap(),
+      base: Url::parse(&format!("http://{addr}")).unwrap(),
+      auth: EsAuth::Anonymous,
+    });
+    (pool, task)
+  }
+
+  #[tokio::test]
+  async fn list_objects_handles_es_resolve_and_opensearch_403_fallbacks() {
+    // 1) ES 正常路径：/_resolve/index/* 返回 200
+    let (es_pool, t1) = spawn_mock_es_routes(|path| {
+      if path == "/_resolve/index/*" {
+        (
+          200,
+          r#"{"indices":[{"name":"orders"}],"aliases":[{"name":"orders_read"}],"data_streams":[{"name":"logs"}]}"#
+            .to_string(),
+        )
+      } else {
+        (500, r#"{"error":{"reason":"unexpected fallback"}}"#.to_string())
+      }
+    })
+    .await;
+    let items = list_objects(es_pool, Duration::from_secs(3)).await.expect("es resolve");
+    let summary: Vec<_> = items.iter().map(|o| (o.object_kind, o.object_name.as_str())).collect();
+    assert_eq!(summary, [("index", "orders"), ("alias", "orders_read"), ("data-stream", "logs")]);
+    t1.abort();
+
+    // 2) OpenSearch /_resolve 403 → /_cat/indices 200 + /_cat/aliases 403（单侧 403 独立忽略且过滤点号索引）
+    let (cat_pool, t2) = spawn_mock_es_routes(|path| match path {
+      "/_resolve/index/*" => {
+        (403, r#"{"error":{"reason":"no permissions for [indices:admin/resolve/index]"}}"#.into())
+      }
+      "/_cat/indices?format=json&h=index" => (
+        200,
+        r#"[{"index":".opendistro_security"},{"index":"products"},{"index":"orders"}]"#.into(),
+      ),
+      "/_cat/aliases?format=json&h=alias" => {
+        (403, r#"{"error":{"reason":"no permissions for [indices:admin/aliases/get]"}}"#.into())
+      }
+      _ => (500, "{}".into()),
+    })
+    .await;
+    let items = list_objects(cat_pool, Duration::from_secs(3)).await.expect("cat fallback");
+    let summary: Vec<_> = items.iter().map(|o| (o.object_kind, o.object_name.as_str())).collect();
+    assert_eq!(summary, [("index", "orders"), ("index", "products")]);
+    t2.abort();
+
+    // 3) OpenSearch /_resolve 与 /_cat/* 皆 403 → 回退 /_alias 解析并去重过滤系统索引
+    let (alias_pool, t3) = spawn_mock_es_routes(|path| match path {
+      "/_resolve/index/*" | "/_cat/indices?format=json&h=index" | "/_cat/aliases?format=json&h=alias" => {
+        (403, r#"{"error":{"reason":"forbidden"}}"#.into())
+      }
+      "/_alias" => (
+        200,
+        r#"{".plugins-ml-config":{"aliases":{}},"orders-01":{"aliases":{"orders_all":{}}},"orders-02":{"aliases":{"orders_all":{},"orders_latest":{}}}}"#
+          .into(),
+      ),
+      _ => (500, "{}".into()),
+    })
+    .await;
+    let items = list_objects(alias_pool, Duration::from_secs(3)).await.expect("alias fallback");
+    let summary: Vec<_> = items.iter().map(|o| (o.object_kind, o.object_name.as_str())).collect();
+    assert_eq!(
+      summary,
+      [
+        ("index", "orders-01"),
+        ("index", "orders-02"),
+        ("alias", "orders_all"),
+        ("alias", "orders_latest")
+      ]
+    );
+    t3.abort();
+
+    // 4) 全部 403 → 保留原 _resolve 的 ES_NO_PERMISSION 文案
+    let (denied_pool, t4) = spawn_mock_es_routes(|path| match path {
+      "/_resolve/index/*" => {
+        (403, r#"{"error":{"reason":"no permissions for [indices:admin/resolve/index]"}}"#.into())
+      }
+      _ => (403, r#"{"error":{"reason":"denied"}}"#.into()),
+    })
+    .await;
+    let err = list_objects(denied_pool, Duration::from_secs(3)).await.expect_err("all 403");
+    assert_eq!(
+      err,
+      format!("{ES_NO_PERMISSION}: no permissions for [indices:admin/resolve/index]")
+    );
+    t4.abort();
   }
 }
