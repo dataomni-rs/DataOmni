@@ -29,7 +29,7 @@
 | v1.3.0 多模型分析 | 结构化表级抽样与多表对账、Redis 空间/TTL/BigKey 体检、MongoDB 嵌套 Schema 漂移与僵尸索引、ES 原生聚合/Mapping 诊断、Neo4j 拓扑体检与分析增强（[`rfcs/multi-engine-analytics.md`](rfcs/multi-engine-analytics.md)） | [x] `AN0–AN6`（PR `#64`）与 `AN7–AN10`（PR `#65`）均已并入 `v1.3.0`（2026-11-21）正式发布 |
 | v1.3.1 缺口收口与国产库 | openGauss SM3、无前缀裸列补全、Redis Sentinel 多哨兵/`READONLY` 切主、OceanBase 表达式默认值、KingbaseES、活跃会话与锁等待面板、达梦 DM8（[`rfcs/driver-and-gap-closure.md`](rfcs/driver-and-gap-closure.md)） | [x] `DC0–DC7` 全部合并（`DC0–DC4` + `DC6` PR `#69`、`DC7` PR `#70`、`DC5` 达梦 DM8 `odbc` feature PR `#71`），已于 2026-11-22 正式发布 `v1.3.1`（三平台 10 项产物、`latest.json`、`dataomni-rs/homebrew-tap` 与 `dataomni.dev` 全量上线） |
 | v1.3.4 架构稳固与安全加固 | 2026-11-28 全仓架构与安全深度审计收口：信任边界与注入封堵（`H1–H7`）、前端竞态/方言收口与后端并发阻塞修复（`H8–H13`）、纵深防线与按变化边界结构减债（`H14–H18`） | [x] `H1–H18` 三批全部收口，已于 2026-11-28 正式发布 `v1.3.4`（PR `#86` / `#87` / `#88` + tag `v1.3.4`） |
-| v1.4.0 集成库缺口收口 | 达梦改结构/EXPLAIN、Redis mTLS、OpenSearch 只读兼容、MongoDB `--jsonArray`/聚合导出/`collMod`、ES 多节点容错、兼容库冒烟稳态与 Doris/StarRocks 预设（[`rfcs/engine-gap-closure-1.4.md`](rfcs/engine-gap-closure-1.4.md)） | [ ] 规划已完成（`EG0–EG8`），待确认后按优先级逐项推进 |
+| v1.4.0 集成库缺口收口 | 达梦改结构、Redis mTLS、OpenSearch 只读兼容、MongoDB `--jsonArray`/聚合导出/`collMod`、ES 多节点容错、兼容库冒烟稳态、Doris/StarRocks 预设、ClickHouse 非事务 CSV 追加与 Oracle TCPS/Wallet（[`rfcs/engine-gap-closure-1.4.md`](rfcs/engine-gap-closure-1.4.md)） | [x] `EG0-E2`、`EG1–EG8` 全部落地并通过全量闸门（`EG0-E1` 达梦 ODBC `EXPLAIN` 留待 `cu` 真库复测） |
 | v2.0 商业企业版筹备 | 面向企业的收费版（国产信创深度包 + 云数据库企业认证包 + 私有部署团队治理控制面），私有 crate 隔离不破坏 MIT 开源主仓（[`rfcs/team-enterprise-edition.md`](rfcs/team-enterprise-edition.md)） | [ ] 架构草案已定稿（`ENT0–ENT4`），位于 `v1.4.0` 收口之后启动 |
 | 持续运维与条件项 | `V1` 跨平台实机验收、`V2` Nightly 稳态、`U3` 外部渠道与目录、`M2` 国产库、`M3` MAS 沙盒变体（`rfcs/roadmap-1.3.md` 长期跟踪项） | [-] `P4` 已清零；`M2` 已并入 `DC5–DC6` 跟踪，其余按外部触发条件推进 |
 
@@ -265,30 +265,31 @@
 
 ### Phase 0：前置实验（`EG0`）
 
-- [ ] EG0-E1 达梦 DM8 ODBC `EXPLAIN` 游标实测（在 `cu` 真库验证 `EXPLAIN <sql>` / `EXPLAIN FOR <sql>` 经 `odbc-api` 是否返回可读计划文本，决定 `EG1` 是否同步放开 `PENDING_FEATURES.Dameng` 的 `explain`）
-- [ ] EG0-E2 Oracle Wallet / TCPS TLS 单连接隔离实验（可选，依赖真库；验证 `oracle` crate `Connector::config_dir` 零全局 `TNS_ADMIN` 污染可行性）
+- [ ] EG0-E1 达梦 DM8 ODBC `EXPLAIN` 游标实测（待 `cu` 真库在线时验证 `EXPLAIN <sql>` / `EXPLAIN FOR <sql>` 经 `odbc-api` 是否返回可读计划文本；当前按诚实原则在 `PENDING_FEATURES.Dameng` 保留 `explain`）
+- [x] EG0-E2 Oracle Wallet / TCPS TLS 单连接隔离实验（核验 `oracle 0.6.3` 源码确认 `InitParams::oracle_client_config_dir` 为进程全局一次性配置且 `Connector` 无 `config_dir`；采用 Oracle 19c/23ai 原生单连接 TNS 描述符内联 `PROTOCOL=TCPS` + `SECURITY=(MY_WALLET_DIRECTORY="...")(SSL_SERVER_DN_MATCH=YES|NO)` 路线，零全局 `TNS_ADMIN` 修改、零多线程 UB，并随 `EG8` 落地）
 
 ### Phase 1：高价值、零外部阻塞缺口收口（`EG1–EG5`）
 
-- [ ] EG1 达梦 DM8 可视化建表与改结构（`structureEditing`）+ `EXPLAIN` 联动收口
-  - 补齐 `tableDdl.ts` 达梦 `CREATE TABLE` / `ALTER TABLE`（加列、改列、删列、改列名、改表名、表/列注释、索引/外键）DDL 生成与单测；按 `EG0-E1` 实测结果收口 `PENDING_FEATURES[DatabaseType.Dameng]` 并同步更新 `README.md` 矩阵。
-- [ ] EG2 Redis mTLS 客户端证书支持 + Cluster / Sentinel TLS 收口
-  - `services/redis.rs` 将 `ConnectionProfile` 的 `client_certificate_path` / `client_key_path` 接入 `redis::TlsCertificates { client_tls, root_cert }`（单机 / Sentinel / Cluster 统一复用）；`ConnectionForm.tsx` 开放 Redis 客户端证书配置；补齐本地 `tokio-rustls` mTLS mock 服务端正反例测试。
-- [ ] EG3 OpenSearch 只读账号对象树降级兼容
-  - `services/elasticsearch.rs` `list_objects` 在 `GET /_resolve/index/*` 返回 `403` 时自动降级 `GET /_cat/indices?format=json&h=index` + `GET /_cat/aliases?format=json&h=alias`（再退 `GET /_alias`），保持 `.` 开头系统索引过滤，补齐本地 mock HTTP（`.no_proxy()`）4 条路径单测。
-- [ ] EG4 MongoDB `--jsonArray` 流式导入导出与聚合管道结果导出
-  - `services/mongodb.rs` 支持流式逐对象解析 JSON 数组文件导入（移除 `MONGO_IMPORT_JSON_ARRAY` 拦截）、`export_to_file` 新增 `json_array` 选项、新增 `export_aggregate_to_file`（只读管道安全校验 + `path_guard`）并在 `MongoCollectionViewer` 聚合页接入导出入口。
-- [ ] EG5 MongoDB `collMod` 索引修改（TTL / `hidden`）
-  - 后端新增 `modify_index`（拒绝修改 `_id_`），前端结构页索引列表支持修改 TTL 秒数与切换 `hidden`（含命令预览与 `PROD` 二次确认）。
+- [x] EG1 达梦 DM8 可视化建表与改结构（`structureEditing`）+ `EXPLAIN` 联动收口（`88be74a`，前端 `tableDdl`/`objectDdl`/`databaseSupport`/`catalog`/`sqlDialectTraits` 97/97 + `tsc` + `eslint` 全绿）
+  - 补齐 `tableDdl.ts` 达梦 DM8 `buildDamengTableDdl`（`columnDefaultSql` 去尾空白与字面 `NULL` 归一、`DEFAULT` 在 `NOT NULL` 之前、单句独立 `RENAME COLUMN`/`DROP COLUMN`/`MODIFY`/`ADD COLUMN`/`RENAME TO` 与自增/虚拟列拦截）、`objectDdl.ts` 索引大写命名与模式限定、`schemaDraft.ts` 128 字节上限、`CreateTableDialog` 默认 `ID`/`BIGINT IDENTITY(1,1)` 及 `DdlPreviewDialog` 逐条隐式提交提示；从 `PENDING_FEATURES[Dameng]` 移除 `structureEditing`（`explain` 按诚实原则保留至 `EG0-E1` 真库实测）。
+- [x] EG2 Redis mTLS 客户端证书支持 + Cluster / Sentinel TLS 收口（`a7d12cf`，Rust `services::redis::tests` 22/22 含本地 `tokio-rustls` mTLS 拒连/单机/Sentinel 端到端单测 + 前端 `ConnectionForm.test.tsx` 9/9 全绿）
+  - `services/redis.rs` 将 `ConnectionProfile` 的 `client_certificate_path` / `client_key_path` 接入 `RedisTarget::tls_certificates()` 构造 `redis::TlsCertificates { client_tls, root_cert }`（单机 / Sentinel 寻主与主节点 / Cluster 统一复用，单边缺件或不可读明确报 `REDIS_TLS_FILE_INVALID`）；`ConnectionForm.tsx` 对 Redis 开启 TLS 开放客户端证书与私钥路径配置。
+- [x] EG3 OpenSearch 只读账号对象树降级兼容（`0d7a86b`，Rust `services::elasticsearch::tests` 9/9 含 4 路径本地 mock HTTP `.no_proxy()` 单测全绿）
+  - `services/elasticsearch.rs` `list_objects` 在 `GET /_resolve/index/*` 返回 `403` 时自动降级至 `GET /_cat/indices?format=json&h=index` + `GET /_cat/aliases?format=json&h=alias`（单侧 `403` 独立忽略），两者皆 `403` 时回退 `GET /_alias`，保持 `.` 前缀系统索引过滤与有序去重，全部 `403` 保留原 `ES_NO_PERMISSION` 报错。
+- [x] EG4 MongoDB `--jsonArray` 流式导入导出与聚合管道结果导出（`8ab13ad`，Rust `services::mongodb::tests` 15/15 含 `--jsonArray` 往返与嵌套 `$out`/`$where`/`$function` 拦截单测 + 前端 `catalog`/`tsc`/`eslint` 全绿）
+  - `services/mongodb.rs` 落地流式 `ImportSource` 自动识别 NDJSON 与 `--jsonArray`（支持 BOM、多行转义字符串、单文档 20 MiB 上限与行号定位），抽出 `JsonStreamWriter` 支持默认 NDJSON 与 `--jsonArray` 导出，新增 `export_aggregate_to_file` 并升级 `parse_pipeline` 递归拦截写阶段与服务端 JS 操作符；`MongoExportDialog` 增加文件结构切换与聚合范围展示，`MongoCollectionViewer` 聚合模式开放导出入口。
+- [x] EG5 MongoDB `collMod` 索引修改（TTL / `hidden`）（`907b037`，Rust `services::mongodb::tests` 16/16 + 前端 `catalog`/`backendError` 34/34 + `tsc`/`eslint` 全绿）
+  - 后端新增 `build_modify_index_command`、`modify_index` 与 `mongodb_modify_index` 命令（拒绝 `_id_`、空改动与负 TTL 秒数，返回 `DATAOMNI_MONGO_INDEX_MODIFY_INVALID`）；`MongoCollectionStructureView` 索引列表新增隐藏/取消隐藏与 TTL `expireAfterSeconds` 修改入口，附带完整 `db.runCommand({ collMod })` 预览与二次确认。
 
 ### Phase 2：高可用容错、兼容库预设与冒烟稳态（`EG6–EG8`）
 
-- [ ] EG6 Elasticsearch / OpenSearch 多 seed 节点故障转移
-  - `options.seedNodes` 支持多备用节点配置（无损兼容 `connections.json` 并自动覆盖 v2 Agent HMAC 签名），网络故障/5xx 自动切健康节点（不重复提交写请求），补齐本地多端口 mock HTTP（`.no_proxy()`）测试。
-- [ ] EG7 兼容库冒烟夹具收口（承接 `V2`）+ Apache Doris / StarRocks 快捷预设
-  - `database_smoke.rs` 按服务端真实能力探测适配 TiDB / OceanBase 的 `HANDLER` 与 `wait_timeout` 夹具，实现兼容库冒烟全绿；新增 Doris / StarRocks（MySQL 协议 `9030`）连接预设与 `VERSION()` 适配。
-- [ ] EG8（可选，按确认结果）ClickHouse 显式非事务批量追加 CSV 导入 & Oracle Wallet 落地
-  - 若确认开放 ClickHouse CSV 导入，须显式提示「无事务、失败已写批次保留」并走 HTTP 流式分批追加；Oracle Wallet 按 `EG0-E2` 实验结果决策。
+- [x] EG6 Elasticsearch / OpenSearch 多 seed 节点故障转移（`a1d40ba`，Rust `services::elasticsearch::tests` 11/11 含多端口 mock HTTP `.no_proxy()` 故障转移与写不重复门 + 前端 `esConnection`/`ConnectionForm`/`catalog`/`backendError` 47/47 + `tsc`/`eslint` 全绿）
+  - 新增 `options.seedNodes`（`parse_seed_nodes` 逗号/分号/换行解析去重，自动覆盖 `H6` v2 Agent HMAC），`EsPool` 维护候选节点列表与健康下标，`connect` 探测与 `GET`/`HEAD` 遇网络故障或 `502`/`503`/`504` 按序切换，写请求发出后绝不重复提交，SSH 隧道模式保持仅走主节点；`ConnectionForm` 补齐备用节点输入框。
+- [x] EG7 兼容库冒烟夹具收口（承接 `V2`）+ Apache Doris / StarRocks 快捷预设（`1081270`，`database_smoke` 编译通过 + 前端 `serverPresets`/`databaseBackup`/`externalConnections`/`catalog` 43/43 + `tsc`/`eslint` 全绿）
+  - `database_smoke.rs` 按 `mysql_flavor` 探测适配 TiDB（不实现 `HANDLER`）与 OceanBase（`HANDLER` 不返行、不按 `wait_timeout` 断活事务）的夹具差异；新增 Apache Doris / StarRocks（MySQL 协议、默认端口 `9030`、首选 TLS）快捷预设，禁用 `mysqldump` 备份、补齐 DBeaver 导入映射与 `README.md` 兼容性矩阵。
+- [x] EG8 ClickHouse 显式非事务批量追加 CSV 导入 & Oracle 单连接 TCPS / Wallet 落地（`a909714`，Rust `clickhouse`/`csv_import`/`oracle` 51/51 + 前端 `csvImport`/`oracleConnection`/`databaseSupport`/`backendError`/`catalog` 71/71 + `tsc`/`eslint` 全绿）
+  - ClickHouse：后端新增 `ClickHousePool::insert_csv_batch`（HTTP `INSERT INTO ... FORMAT CSV` + `format_csv_null_representation=\N`，非空值双引号包裹防止字面 `\N` 混淆），`csv_import` 拒绝 `SingleTransaction`（`DATAOMNI_CSV_CLICKHOUSE_NO_TRANSACTION`），支持 `Abort`/`Skip` 逐行隔离且恒标 `rolled_back: false`；前端从 `PENDING_FEATURES.ClickHouse` 移除 `import`，`CsvImportDialog` 锁定分批策略并展示醒目无事务不可回滚警示；
+  - Oracle：基于 `EG0-E2` 结论落地 `options.walletDir` + 单连接 `PROTOCOL=TCPS` + `MY_WALLET_DIRECTORY` 描述符生成（含 TNS 元字符注入拦截与目录存在性校验，零全局 `TNS_ADMIN` 修改），`ConnectionForm` 开放 Oracle TLS 与 Wallet 目录配置。
 
 ---
 

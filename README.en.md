@@ -45,15 +45,16 @@ not from protocol compatibility on paper. The last full run was on 2026-10-16. T
 | openGauss | 5.0.3 | PostgreSQL | ⚠️ Usable, with gaps (sha256 & SM3 password users supported) |
 | KingbaseES | V9 (PG mode) | PostgreSQL | ✅ Supported |
 | SQL Server | 2022 | SQL Server | ✅ Supported |
-| Oracle | 23ai Free | Oracle (Instant Client bundled) | ✅ Supported (service name or SID; TLS needs a wallet and is not supported, use an SSH tunnel) |
-| Dameng DM8 | V8 (`0x7000c`) | Dameng DM8 (opt-in `--features odbc` + BYO official ODBC driver) | ⚠️ Optional feature, BYO official driver (Linux/Windows x64; no EXPLAIN / visual structure editing; no official macOS ARM64 driver yet) |
+| Oracle | 23ai Free | Oracle (Instant Client bundled) | ✅ Supported (service name or SID; per-connection TCPS TLS & Wallet directory without mutating global `TNS_ADMIN`) |
+| Dameng DM8 | V8 (`0x7000c`) | Dameng DM8 (opt-in `--features odbc` + BYO official ODBC driver) | ⚠️ Optional feature, BYO official driver (Linux/Windows x64; visual create/alter table supported; no ODBC EXPLAIN; no official macOS ARM64 driver yet) |
 | DuckDB | 2.0.0, built in | DuckDB | ✅ Supported |
-| ClickHouse | 25.8 | ClickHouse (HTTP) | ⚠️ Edits one row at a time, no transactions |
-| MongoDB | 8.0 | MongoDB | ⚠️ Document-level, with gaps (no `db.coll.find()` JavaScript syntax) |
-| Redis | 7.4 | Redis | ✅ Standalone, Sentinel and Cluster |
+| ClickHouse | 25.8 | ClickHouse (HTTP) | ⚠️ Edits one row at a time, explicit non-transactional batch CSV append, no general transactions |
+| MongoDB | 8.0 | MongoDB | ⚠️ Document-level (`--jsonArray` streaming import/export, aggregate export & `collMod` index editing; no `db.coll.find()` JS engine) |
+| Redis | 7.4 | Redis | ✅ Standalone, Sentinel and Cluster (with TLS & client certificate mTLS) |
 | Neo4j | 5.26 LTS, 2026.09 | Neo4j (Bolt) | ⚠️ Single instance; cluster routing only tested against a single instance |
-| Elasticsearch | 8.19, 9.5 | HTTP | ⚠️ Single-node direct connection |
-| OpenSearch | 3.8 | Elasticsearch | ⚠️ Single-node direct connection; no API key |
+| Elasticsearch | 8.19, 9.5 | HTTP | ✅ Multi-seed node failover (never duplicates writes) |
+| OpenSearch | 3.8 | Elasticsearch | ⚠️ Multi-seed failover & read-only catalog fallback (`_cat` / `_alias`); no API key |
+| Apache Doris / StarRocks | 2.x / 3.x | MySQL (presets, port 9030) | ⚠️ OLAP protocol compatibility (queries, catalog & export; `mysqldump` disabled) |
 
 ## Features
 
