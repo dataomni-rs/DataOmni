@@ -143,6 +143,8 @@ pub struct RedisTarget {
   database: i64,
   tls: TlsMode,
   ca_certificate_path: Option<String>,
+  client_certificate_path: Option<String>,
+  client_key_path: Option<String>,
   /// 经 Sentinel：`sentinel_nodes` 按顺序保存主表单地址与备用哨兵地址，主节点地址每次开连接时问它们
   sentinel_master: Option<String>,
   sentinel_nodes: Vec<(String, u16)>,
@@ -251,14 +253,40 @@ impl RedisTarget {
     if cluster && database != 0 {
       return Err(REDIS_CLUSTER_DATABASE.to_string());
     }
+    let tls = profile.effective_tls_mode();
+    let ca_certificate_path = profile
+      .ca_certificate_path
+      .as_deref()
+      .map(str::trim)
+      .filter(|path| !path.is_empty())
+      .map(str::to_string);
+    let client_certificate_path = profile
+      .client_certificate_path
+      .as_deref()
+      .map(str::trim)
+      .filter(|path| !path.is_empty())
+      .map(str::to_string);
+    let client_key_path = profile
+      .client_key_path
+      .as_deref()
+      .map(str::trim)
+      .filter(|path| !path.is_empty())
+      .map(str::to_string);
+    if tls != TlsMode::Disabled && client_certificate_path.is_some() != client_key_path.is_some() {
+      let missing =
+        if client_certificate_path.is_none() { "client certificate" } else { "client private key" };
+      return Err(format!("{REDIS_TLS_FILE_INVALID}: missing {missing} for mTLS"));
+    }
     Ok(Self {
       host: profile.host.clone(),
       port: profile.port,
       username: profile.username.clone(),
       password: profile.password.clone(),
       database,
-      tls: profile.effective_tls_mode(),
-      ca_certificate_path: profile.ca_certificate_path.clone().filter(|path| !path.is_empty()),
+      tls,
+      ca_certificate_path,
+      client_certificate_path,
+      client_key_path,
       sentinel_master,
       sentinel_nodes,
       cluster,
@@ -294,16 +322,40 @@ impl RedisTarget {
     Ok(address.into_connection_info().map_err(describe_error)?.set_redis_settings(settings))
   }
 
-  /// 加密且给了 CA 时那份 CA 的内容
-  fn root_certificate(&self) -> Result<Option<redis::TlsCertificates>, String> {
-    match (&self.ca_certificate_path, self.tls) {
-      (Some(path), mode) if mode != TlsMode::Disabled => {
-        let root = std::fs::read(path)
-          .map_err(|error| format!("{REDIS_TLS_FILE_INVALID}: {path}: {error}"))?;
-        Ok(Some(redis::TlsCertificates { client_tls: None, root_cert: Some(root) }))
-      }
-      _ => Ok(None),
+  /// 加密且给了 CA 或 mTLS 客户端证书/私钥时组装 `redis::TlsCertificates`（单机 / Sentinel / Cluster 统一复用）
+  fn tls_certificates(&self) -> Result<Option<redis::TlsCertificates>, String> {
+    if self.tls == TlsMode::Disabled {
+      return Ok(None);
     }
+    let root_cert = match &self.ca_certificate_path {
+      Some(path) => Some(
+        std::fs::read(path)
+          .map_err(|error| format!("{REDIS_TLS_FILE_INVALID}: {path}: {error}"))?,
+      ),
+      None => None,
+    };
+    let client_tls = match (&self.client_certificate_path, &self.client_key_path) {
+      (Some(cert_path), Some(key_path)) => {
+        let client_cert = std::fs::read(cert_path)
+          .map_err(|error| format!("{REDIS_TLS_FILE_INVALID}: {cert_path}: {error}"))?;
+        let client_key = std::fs::read(key_path)
+          .map_err(|error| format!("{REDIS_TLS_FILE_INVALID}: {key_path}: {error}"))?;
+        Some(redis::ClientTlsConfig { client_cert, client_key })
+      }
+      (None, None) => None,
+      (None, Some(key_path)) => {
+        return Err(format!("{REDIS_TLS_FILE_INVALID}: missing client certificate for {key_path}"));
+      }
+      (Some(cert_path), None) => {
+        return Err(format!(
+          "{REDIS_TLS_FILE_INVALID}: missing client private key for {cert_path}"
+        ));
+      }
+    };
+    if root_cert.is_none() && client_tls.is_none() {
+      return Ok(None);
+    }
+    Ok(Some(redis::TlsCertificates { client_tls, root_cert }))
   }
 
   fn client(
@@ -314,9 +366,13 @@ impl RedisTarget {
     credentials: bool,
   ) -> Result<redis::Client, String> {
     let info = self.connection_info(host, port, database, credentials)?;
-    match self.root_certificate()? {
+    match self.tls_certificates()? {
       Some(certificates) => redis::Client::build_with_tls(info, certificates).map_err(|error| {
-        let path = self.ca_certificate_path.as_deref().unwrap_or_default();
+        let path = self
+          .client_certificate_path
+          .as_deref()
+          .or(self.ca_certificate_path.as_deref())
+          .unwrap_or_default();
         format!("{REDIS_TLS_FILE_INVALID}: {path}: {error}")
       }),
       None => redis::Client::open(info).map_err(describe_error),
@@ -556,7 +612,7 @@ async fn open_cluster(target: &RedisTarget) -> Result<RedisConnection, String> {
   if !target.password.is_empty() {
     builder = builder.password(&target.password);
   }
-  if let Some(certificates) = target.root_certificate()? {
+  if let Some(certificates) = target.tls_certificates()? {
     builder = builder.certs(certificates);
   }
   let client = builder.build().map_err(describe_connect_error)?;
@@ -2657,5 +2713,295 @@ e [::1]:37003@47003 master - 0 1 3 connected 10923-16383
     stop_ro.store(true, Ordering::Relaxed);
     let _ = std::net::TcpStream::connect(("127.0.0.1", sentinel_port));
     let _ = std::net::TcpStream::connect(("127.0.0.1", ro_port));
+  }
+
+  #[test]
+  fn mtls_rejects_partial_client_certificate_or_missing_files() {
+    let mut cert_only = sentinel_profile(None);
+    cert_only.tls_mode = Some(TlsMode::VerifyFull);
+    cert_only.client_certificate_path = Some("/tmp/client.crt".to_string());
+    let err = RedisTarget::from_profile(&cert_only).err().expect("cert without key must fail");
+    assert!(err.starts_with(REDIS_TLS_FILE_INVALID), "unexpected err: {err}");
+
+    let mut key_only = sentinel_profile(None);
+    key_only.tls_mode = Some(TlsMode::VerifyFull);
+    key_only.client_key_path = Some("/tmp/client.key".to_string());
+    let err = RedisTarget::from_profile(&key_only).err().expect("key without cert must fail");
+    assert!(err.starts_with(REDIS_TLS_FILE_INVALID), "unexpected err: {err}");
+
+    // TLS 关闭时忽略残留路径
+    let mut disabled = sentinel_profile(None);
+    disabled.tls_mode = Some(TlsMode::Disabled);
+    disabled.client_certificate_path = Some("/tmp/does-not-exist.crt".to_string());
+    let target = RedisTarget::from_profile(&disabled).expect("disabled tls ignores cert path");
+    assert!(target.tls_certificates().expect("no certs").is_none());
+
+    // 成对路径但文件不存在时明确返回 REDIS_TLS_FILE_INVALID
+    let mut missing_files = sentinel_profile(None);
+    missing_files.tls_mode = Some(TlsMode::VerifyFull);
+    missing_files.client_certificate_path = Some("/nonexistent/dataomni-redis-client.crt".into());
+    missing_files.client_key_path = Some("/nonexistent/dataomni-redis-client.key".into());
+    let target = RedisTarget::from_profile(&missing_files).expect("target builds");
+    let err = target.tls_certificates().err().expect("missing files must fail");
+    assert!(err.starts_with(REDIS_TLS_FILE_INVALID), "unexpected err: {err}");
+  }
+
+  struct TempDirGuard(std::path::PathBuf);
+  impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+      let _ = std::fs::remove_dir_all(&self.0);
+    }
+  }
+
+  fn generate_test_mtls_certs(
+    dir: &std::path::Path,
+  ) -> Option<(String, String, String, String, String)> {
+    use std::process::Command;
+    let run = |args: &[&str]| -> bool {
+      Command::new("openssl").args(args).output().map(|out| out.status.success()).unwrap_or(false)
+    };
+    let ca_key = dir.join("ca.key");
+    let ca_crt = dir.join("ca.crt");
+    let srv_key = dir.join("server.key");
+    let srv_csr = dir.join("server.csr");
+    let srv_crt = dir.join("server.crt");
+    let srv_ext = dir.join("server.ext");
+    let cli_key = dir.join("client.key");
+    let cli_csr = dir.join("client.csr");
+    let cli_crt = dir.join("client.crt");
+    let cli_ext = dir.join("client.ext");
+
+    std::fs::write(
+      &srv_ext,
+      "subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n",
+    )
+    .ok()?;
+    std::fs::write(&cli_ext, "extendedKeyUsage=clientAuth\n").ok()?;
+
+    if !run(&[
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-keyout",
+      ca_key.to_str()?,
+      "-out",
+      ca_crt.to_str()?,
+      "-days",
+      "1",
+      "-subj",
+      "/CN=DataOmniTestCA",
+    ]) {
+      return None;
+    }
+    if !run(&[
+      "req",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-keyout",
+      srv_key.to_str()?,
+      "-out",
+      srv_csr.to_str()?,
+      "-subj",
+      "/CN=localhost",
+    ]) || !run(&[
+      "x509",
+      "-req",
+      "-in",
+      srv_csr.to_str()?,
+      "-CA",
+      ca_crt.to_str()?,
+      "-CAkey",
+      ca_key.to_str()?,
+      "-CAcreateserial",
+      "-out",
+      srv_crt.to_str()?,
+      "-days",
+      "1",
+      "-extfile",
+      srv_ext.to_str()?,
+    ]) {
+      return None;
+    }
+    if !run(&[
+      "req",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-keyout",
+      cli_key.to_str()?,
+      "-out",
+      cli_csr.to_str()?,
+      "-subj",
+      "/CN=dataomni-redis-client",
+    ]) || !run(&[
+      "x509",
+      "-req",
+      "-in",
+      cli_csr.to_str()?,
+      "-CA",
+      ca_crt.to_str()?,
+      "-CAkey",
+      ca_key.to_str()?,
+      "-CAcreateserial",
+      "-out",
+      cli_crt.to_str()?,
+      "-days",
+      "1",
+      "-extfile",
+      cli_ext.to_str()?,
+    ]) {
+      return None;
+    }
+
+    Some((
+      ca_crt.to_string_lossy().into_owned(),
+      srv_crt.to_string_lossy().into_owned(),
+      srv_key.to_string_lossy().into_owned(),
+      cli_crt.to_string_lossy().into_owned(),
+      cli_key.to_string_lossy().into_owned(),
+    ))
+  }
+
+  async fn spawn_mock_mtls_redis(
+    acceptor: tokio_rustls::TlsAcceptor,
+    sentinel_master_port: Option<u16>,
+  ) -> (u16, tokio::task::JoinHandle<()>) {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind mtls");
+    let port = listener.local_addr().expect("addr").port();
+    let handle = tokio::spawn(async move {
+      loop {
+        let Ok((stream, _)) = listener.accept().await else { break };
+        let acc = acceptor.clone();
+        tokio::spawn(async move {
+          let Ok(tls_stream) = acc.accept(stream).await else { return };
+          let (read_half, mut write_half) = tokio::io::split(tls_stream);
+          let mut reader = BufReader::new(read_half);
+          loop {
+            let mut line = String::new();
+            let Ok(n) = reader.read_line(&mut line).await else { break };
+            if n == 0 {
+              break;
+            }
+            if !line.starts_with('*') {
+              continue;
+            }
+            let count: usize = line[1..].trim().parse().unwrap_or(0);
+            let mut args = Vec::with_capacity(count);
+            for _ in 0..count {
+              let mut len_line = String::new();
+              if reader.read_line(&mut len_line).await.unwrap_or(0) == 0 {
+                return;
+              }
+              let len: usize = len_line.trim_start_matches('$').trim().parse().unwrap_or(0);
+              let mut buf = vec![0u8; len + 2];
+              if tokio::io::AsyncReadExt::read_exact(&mut reader, &mut buf).await.is_err() {
+                return;
+              }
+              args.push(String::from_utf8_lossy(&buf[..len]).into_owned());
+            }
+            let op = args.first().map(|s| s.to_ascii_uppercase()).unwrap_or_default();
+            let reply = match op.as_str() {
+              "PING" => "+PONG\r\n".to_string(),
+              "SENTINEL" => {
+                if let Some(mp) = sentinel_master_port {
+                  let p = mp.to_string();
+                  format!("*2\r\n$9\r\n127.0.0.1\r\n${}\r\n{p}\r\n", p.len())
+                } else {
+                  "*-1\r\n".to_string()
+                }
+              }
+              _ => "+OK\r\n".to_string(),
+            };
+            if write_half.write_all(reply.as_bytes()).await.is_err() {
+              break;
+            }
+            let _ = write_half.flush().await;
+          }
+        });
+      }
+    });
+    (port, handle)
+  }
+
+  #[tokio::test]
+  async fn mtls_handshake_requires_valid_client_certificate_over_tokio_rustls() {
+    use rustls::pki_types::pem::PemObject;
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+
+    crate::services::sqlx_pool::ensure_tls_provider();
+    let dir = std::env::temp_dir().join(format!("dataomni-redis-mtls-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let _guard = TempDirGuard(dir.clone());
+    let Some((ca_crt, srv_crt, srv_key, cli_crt, cli_key)) = generate_test_mtls_certs(&dir) else {
+      return;
+    };
+
+    let ca_pem = std::fs::read(&ca_crt).expect("read ca");
+    let srv_pem = std::fs::read(&srv_crt).expect("read srv cert");
+    let srv_key_pem = std::fs::read(&srv_key).expect("read srv key");
+
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(CertificateDer::from_pem_slice(&ca_pem).expect("ca der")).expect("add ca");
+    let verifier = rustls::server::WebPkiClientVerifier::builder(Arc::new(roots))
+      .build()
+      .expect("client verifier");
+    let server_config = rustls::ServerConfig::builder()
+      .with_client_cert_verifier(verifier)
+      .with_single_cert(
+        vec![CertificateDer::from_pem_slice(&srv_pem).expect("srv der")],
+        PrivateKeyDer::from_pem_slice(&srv_key_pem).expect("srv key der"),
+      )
+      .expect("server config");
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server_config));
+
+    let (data_port, data_task) = spawn_mock_mtls_redis(acceptor.clone(), None).await;
+    let (sentinel_port, sentinel_task) = spawn_mock_mtls_redis(acceptor, Some(data_port)).await;
+
+    // 1) 无客户端证书必须被 mTLS 服务端拒绝
+    let mut no_client_cert = sentinel_profile(None);
+    no_client_cert.host = "127.0.0.1".to_string();
+    no_client_cert.port = data_port;
+    no_client_cert.tls_mode = Some(TlsMode::VerifyFull);
+    no_client_cert.ca_certificate_path = Some(ca_crt.clone());
+    let target = RedisTarget::from_profile(&no_client_cert).expect("target");
+    assert!(
+      connect(target).await.is_err(),
+      "server requiring mTLS must reject client without cert"
+    );
+
+    // 2) 带合法客户端证书 + 私钥的单机连接成功
+    let mut with_mtls = no_client_cert.clone();
+    with_mtls.client_certificate_path = Some(cli_crt.clone());
+    with_mtls.client_key_path = Some(cli_key.clone());
+    let pool = connect(RedisTarget::from_profile(&with_mtls).expect("target"))
+      .await
+      .expect("mTLS standalone connect");
+    let reply = execute(&pool, 0, vec![b"PING".to_vec()], Duration::from_secs(3))
+      .await
+      .expect("PING over mTLS");
+    assert!(matches!(reply, RedisReply::Status { value } if value == "PONG"));
+
+    // 3) Sentinel 模式下哨兵寻主与主节点连接同样复用同一份 mTLS 证书
+    let mut sentinel_mtls = sentinel_profile(Some("mymaster"));
+    sentinel_mtls.host = "127.0.0.1".to_string();
+    sentinel_mtls.port = sentinel_port;
+    sentinel_mtls.tls_mode = Some(TlsMode::VerifyFull);
+    sentinel_mtls.ca_certificate_path = Some(ca_crt);
+    sentinel_mtls.client_certificate_path = Some(cli_crt);
+    sentinel_mtls.client_key_path = Some(cli_key);
+    let sentinel_pool = connect(RedisTarget::from_profile(&sentinel_mtls).expect("target"))
+      .await
+      .expect("mTLS sentinel connect");
+    let reply = execute(&sentinel_pool, 0, vec![b"PING".to_vec()], Duration::from_secs(3))
+      .await
+      .expect("PING via mTLS sentinel");
+    assert!(matches!(reply, RedisReply::Status { value } if value == "PONG"));
+
+    data_task.abort();
+    sentinel_task.abort();
   }
 }

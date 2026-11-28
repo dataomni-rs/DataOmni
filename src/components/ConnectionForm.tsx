@@ -1538,10 +1538,10 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
                             <p className="text-xs text-fg-muted mt-1">{t('form.mongoClientCertHint')}</p>
                           </div>
                         )}
-                        {/* tiberius 只能校验服务端证书，不带客户端证书登录；Redis、Neo4j、Elasticsearch、ClickHouse
-                            这一版同样只收 CA */}
+                        {/* tiberius 只能校验服务端证书，不带客户端证书登录；Neo4j、Elasticsearch、ClickHouse
+                            这一版同样只收 CA；Redis 已支持 mTLS 客户端证书与私钥 */}
                         {formData.db_type !== DatabaseType.SqlServer && formData.db_type !== DatabaseType.MongoDB
-                          && formData.db_type !== DatabaseType.Redis && formData.db_type !== DatabaseType.Neo4j
+                          && formData.db_type !== DatabaseType.Neo4j
                           && formData.db_type !== DatabaseType.Elasticsearch
                           && formData.db_type !== DatabaseType.ClickHouse && (
                         <>

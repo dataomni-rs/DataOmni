@@ -255,3 +255,14 @@ describe('ConnectionForm 编辑模式已保存密码提示', () => {
     calls.mockImplementation(async () => null);
   });
 });
+
+describe('ConnectionForm Redis mTLS 证书配置', () => {
+  it('Redis 开启 TLS 时显示 CA、客户端证书与客户端私钥输入框', () => {
+    act(() => root.render(<ConnectionForm mode="create" onClose={() => {}} />));
+    act(() => button('Redis').click());
+    choose(select('tls-mode'), 'verify-full');
+    expect(container.querySelector('#ca-certificate')).not.toBeNull();
+    expect(container.querySelector('#client-certificate')).not.toBeNull();
+    expect(container.querySelector('#client-key')).not.toBeNull();
+  });
+});
