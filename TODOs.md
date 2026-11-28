@@ -28,7 +28,9 @@
 | v1.3.0 夯实根基 | 内置 DuckDB 统一分析与可视化（DA）、CLI/MCP 可用性增强（CM）、应用内克制型 AI 增强（AI）与跨平台实机验收（`V1`） | [x] `DA0–DA3`、`CM1–CM4`、`AI0–AI2`、顶层无头 CLI 与 TTY 高亮、3 查询批量 `diff` 与 MCP SSH 复用、分析/外键跳转 UX 打磨均已随 `v1.3.0`（2026-11-21）正式发布（`V1` 跨平台实机验收继续跟踪） |
 | v1.3.0 多模型分析 | 结构化表级抽样与多表对账、Redis 空间/TTL/BigKey 体检、MongoDB 嵌套 Schema 漂移与僵尸索引、ES 原生聚合/Mapping 诊断、Neo4j 拓扑体检与分析增强（[`rfcs/multi-engine-analytics.md`](rfcs/multi-engine-analytics.md)） | [x] `AN0–AN6`（PR `#64`）与 `AN7–AN10`（PR `#65`）均已并入 `v1.3.0`（2026-11-21）正式发布 |
 | v1.3.1 缺口收口与国产库 | openGauss SM3、无前缀裸列补全、Redis Sentinel 多哨兵/`READONLY` 切主、OceanBase 表达式默认值、KingbaseES、活跃会话与锁等待面板、达梦 DM8（[`rfcs/driver-and-gap-closure.md`](rfcs/driver-and-gap-closure.md)） | [x] `DC0–DC7` 全部合并（`DC0–DC4` + `DC6` PR `#69`、`DC7` PR `#70`、`DC5` 达梦 DM8 `odbc` feature PR `#71`），已于 2026-11-22 正式发布 `v1.3.1`（三平台 10 项产物、`latest.json`、`dataomni-rs/homebrew-tap` 与 `dataomni.dev` 全量上线） |
-| v1.3.4 架构稳固与安全加固 | 2026-11-28 全仓架构与安全深度审计收口：信任边界与注入封堵（`H1–H7`）、前端竞态/方言收口与后端并发阻塞修复（`H8–H13`）、纵深防线与按变化边界结构减债（`H14–H18`） | [x] `H1–H18` 三批全部收口并通过全量前后端与三特性闸门验证 |
+| v1.3.4 架构稳固与安全加固 | 2026-11-28 全仓架构与安全深度审计收口：信任边界与注入封堵（`H1–H7`）、前端竞态/方言收口与后端并发阻塞修复（`H8–H13`）、纵深防线与按变化边界结构减债（`H14–H18`） | [x] `H1–H18` 三批全部收口，已于 2026-11-28 正式发布 `v1.3.4`（PR `#86` / `#87` / `#88` + tag `v1.3.4`） |
+| v1.4.0 集成库缺口收口 | 达梦改结构/EXPLAIN、Redis mTLS、OpenSearch 只读兼容、MongoDB `--jsonArray`/聚合导出/`collMod`、ES 多节点容错、兼容库冒烟稳态与 Doris/StarRocks 预设（[`rfcs/engine-gap-closure-1.4.md`](rfcs/engine-gap-closure-1.4.md)） | [ ] 规划已完成（`EG0–EG8`），待确认后按优先级逐项推进 |
+| v2.0 商业企业版筹备 | 面向企业的收费版（国产信创深度包 + 云数据库企业认证包 + 私有部署团队治理控制面），私有 crate 隔离不破坏 MIT 开源主仓（[`rfcs/team-enterprise-edition.md`](rfcs/team-enterprise-edition.md)） | [ ] 架构草案已定稿（`ENT0–ENT4`），位于 `v1.4.0` 收口之后启动 |
 | 持续运维与条件项 | `V1` 跨平台实机验收、`V2` Nightly 稳态、`U3` 外部渠道与目录、`M2` 国产库、`M3` MAS 沙盒变体（`rfcs/roadmap-1.3.md` 长期跟踪项） | [-] `P4` 已清零；`M2` 已并入 `DC5–DC6` 跟踪，其余按外部触发条件推进 |
 
 ---
@@ -257,6 +259,51 @@
 
 ---
 
+## v1.4.0 集成数据库缺口收口（[`rfcs/engine-gap-closure-1.4.md`](rfcs/engine-gap-closure-1.4.md)，2026-11-28 立项）
+
+原则：优先把已集成数据库中的「应用侧真实可补缺口」与冒烟夹具偏差逐项收口，为后续企业收费版打稳底座；对数据库引擎固有特性坚持诚实标注，不做脆弱伪装。
+
+### Phase 0：前置实验（`EG0`）
+
+- [ ] EG0-E1 达梦 DM8 ODBC `EXPLAIN` 游标实测（在 `cu` 真库验证 `EXPLAIN <sql>` / `EXPLAIN FOR <sql>` 经 `odbc-api` 是否返回可读计划文本，决定 `EG1` 是否同步放开 `PENDING_FEATURES.Dameng` 的 `explain`）
+- [ ] EG0-E2 Oracle Wallet / TCPS TLS 单连接隔离实验（可选，依赖真库；验证 `oracle` crate `Connector::config_dir` 零全局 `TNS_ADMIN` 污染可行性）
+
+### Phase 1：高价值、零外部阻塞缺口收口（`EG1–EG5`）
+
+- [ ] EG1 达梦 DM8 可视化建表与改结构（`structureEditing`）+ `EXPLAIN` 联动收口
+  - 补齐 `tableDdl.ts` 达梦 `CREATE TABLE` / `ALTER TABLE`（加列、改列、删列、改列名、改表名、表/列注释、索引/外键）DDL 生成与单测；按 `EG0-E1` 实测结果收口 `PENDING_FEATURES[DatabaseType.Dameng]` 并同步更新 `README.md` 矩阵。
+- [ ] EG2 Redis mTLS 客户端证书支持 + Cluster / Sentinel TLS 收口
+  - `services/redis.rs` 将 `ConnectionProfile` 的 `client_certificate_path` / `client_key_path` 接入 `redis::TlsCertificates { client_tls, root_cert }`（单机 / Sentinel / Cluster 统一复用）；`ConnectionForm.tsx` 开放 Redis 客户端证书配置；补齐本地 `tokio-rustls` mTLS mock 服务端正反例测试。
+- [ ] EG3 OpenSearch 只读账号对象树降级兼容
+  - `services/elasticsearch.rs` `list_objects` 在 `GET /_resolve/index/*` 返回 `403` 时自动降级 `GET /_cat/indices?format=json&h=index` + `GET /_cat/aliases?format=json&h=alias`（再退 `GET /_alias`），保持 `.` 开头系统索引过滤，补齐本地 mock HTTP（`.no_proxy()`）4 条路径单测。
+- [ ] EG4 MongoDB `--jsonArray` 流式导入导出与聚合管道结果导出
+  - `services/mongodb.rs` 支持流式逐对象解析 JSON 数组文件导入（移除 `MONGO_IMPORT_JSON_ARRAY` 拦截）、`export_to_file` 新增 `json_array` 选项、新增 `export_aggregate_to_file`（只读管道安全校验 + `path_guard`）并在 `MongoCollectionViewer` 聚合页接入导出入口。
+- [ ] EG5 MongoDB `collMod` 索引修改（TTL / `hidden`）
+  - 后端新增 `modify_index`（拒绝修改 `_id_`），前端结构页索引列表支持修改 TTL 秒数与切换 `hidden`（含命令预览与 `PROD` 二次确认）。
+
+### Phase 2：高可用容错、兼容库预设与冒烟稳态（`EG6–EG8`）
+
+- [ ] EG6 Elasticsearch / OpenSearch 多 seed 节点故障转移
+  - `options.seedNodes` 支持多备用节点配置（无损兼容 `connections.json` 并自动覆盖 v2 Agent HMAC 签名），网络故障/5xx 自动切健康节点（不重复提交写请求），补齐本地多端口 mock HTTP（`.no_proxy()`）测试。
+- [ ] EG7 兼容库冒烟夹具收口（承接 `V2`）+ Apache Doris / StarRocks 快捷预设
+  - `database_smoke.rs` 按服务端真实能力探测适配 TiDB / OceanBase 的 `HANDLER` 与 `wait_timeout` 夹具，实现兼容库冒烟全绿；新增 Doris / StarRocks（MySQL 协议 `9030`）连接预设与 `VERSION()` 适配。
+- [ ] EG8（可选，按确认结果）ClickHouse 显式非事务批量追加 CSV 导入 & Oracle Wallet 落地
+  - 若确认开放 ClickHouse CSV 导入，须显式提示「无事务、失败已写批次保留」并走 HTTP 流式分批追加；Oracle Wallet 按 `EG0-E2` 实验结果决策。
+
+---
+
+## v2.0 商业企业版 / Team 收费版规划（[`rfcs/team-enterprise-edition.md`](rfcs/team-enterprise-edition.md)，位于 `v1.4.0` 之后）
+
+定位：面向企业的收费版本（聚焦**国产信创数据库 + 云数据库企业认证 + 私有部署团队治理与审计**）；**严禁在开源 MIT 主仓开长期分支或引入云账号/遥测**，商业能力统一通过独立私有仓库/crate + Cargo feature 与独立控制面服务接入。
+
+- [ ] ENT0 商业化前置核验：开源依赖许可证 `cargo-deny` 审计、双仓库私有 crate + Cargo feature 注入原型验证、明确首批商业化标杆场景（云库 IAM 包 vs 国产信创深度包）
+- [ ] ENT1 开源核心最小扩展缝（仅在私有 crate 消费时落位）：窄接口 `CredentialProvider`、`PolicyGate`、`AuditSink`（开源默认零开销空实现，零行为变更）
+- [ ] ENT2 云数据库企业认证包（AWS RDS IAM / Azure Entra / GCP / 阿里云 RAM / Vault）+ 国产信创深度驱动包（OceanBase Oracle 模式 / GBase / 麒麟统信 arm64 离线签名包）与离线 Ed25519 企业 License
+- [ ] ENT3 轻量私有部署团队控制面（`dataomni-server`）：SSO（OIDC / SAML / LDAP / 企微钉钉飞书）、集中连接目录与 RBAC、共享模板/业务语义词典、集中不可篡改审计日志
+- [ ] ENT4 企业安全治理闭环：生产库变更审批流、查询与导出敏感列动态脱敏、AI / MCP 客户端强制策略下发与 SIEM 对接
+
+---
+
 ## 「当前版本不做」的保留项与可执行重估条件
 
 ### 架构与性能重估门
@@ -277,16 +324,15 @@
 
 - **3.1 PostgreSQL 单表原生 `SHOW CREATE TABLE`**：批量重建导出已完成（`82e3e33`）；单表查看当前版本不做（可执行门：`services::schema_metadata::tests::postgres_has_no_ddl_query`）。
 - **G2 JOIN / 表达式里的 `_bin` 列类型名**：单表裸列已按目录声明类型修正，复杂查询仍显驱动类型（值显示与编辑不受影响）；有人因此误判时评估 `[patch]` `sqlx-mysql`。
-- **4.3 MongoDB 扩展项**：JS 语法多命令脚本、LDAP / Kerberos / AWS IAM 认证、导出聚合结果与 `--jsonArray` 导入导出、`collMod` 改索引——有人拿着这类部署或脚本来时重估。
-- **4.3 Redis 扩展项**：客户端证书、RESP3 推送与 Pub/Sub——有人拿着这种部署来时重估。
+- **4.3 MongoDB 扩展项**：JS 语法多命令脚本（聚合导出 / `--jsonArray` / `collMod` 已转入 `v1.4.0` `EG4–EG5`；AWS IAM / LDAP / Kerberos 认证归入企业版云认证包 `ENT2`）。
+- **4.3 Redis 扩展项**：RESP3 推送与 Pub/Sub（客户端证书 mTLS 已转入 `v1.4.0` `EG2`）。
 - **5.1–5.3 界面与编辑器偏好保留项**：多结果集之间拖动分隔条、间距/字号/阴影 token 扩展、编辑器 Tab 宽度/自动换行/快捷键改键、Oracle 存储过程第二个隐式结果集——有人明确提出再做。
 - **A8a 第三批命令行写操作**：只读 CLI 与只读 MCP 已完成；写操作按 `rfcs/agent-cli.md` §6 等明确场景再做。
-- **其余长尾方言项**：Oracle 原生 JSON / VECTOR 直接解码（现有 `JSON_SERIALIZE` 绕法）、SQL Server 超 `9×10¹¹` 的 `money` 精度、Oracle Wallet TLS（现走 SSH 隧道）、A2b 整库结构导出。
+- **其余长尾方言项**：Oracle 原生 JSON / VECTOR 直接解码（现有 `JSON_SERIALIZE` 绕法）、SQL Server 超 `9×10¹¹` 的 `money` 精度、Oracle Wallet TLS（转入 `EG0-E2` 实验评估）、A2b 整库结构导出。
 
-## 明确不做 / 暂不优先
+## 明确不做 / 暂不优先（开源个人版主仓边界）
 
-- 插件或扩展机制（同类诉求到第三个再谈机制）
-- 云账号体系、团队实时协作与云端配置同步（已有本地导入导出）
-- B3 云厂商专有 IAM 数据库认证
+- 通用第三方插件或脚本扩展机制（同类诉求到第三个再谈机制）
+- 开源个人版主仓引入云账号体系、遥测或中心化团队同步（商业团队与云认证能力统一通过独立私有 crate / 控制面推进，见 `rfcs/team-enterprise-edition.md`）
 - AI 自动执行数据库写操作
 - 大型 BI 仪表盘
