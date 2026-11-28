@@ -3,6 +3,8 @@ import { DatabaseType, type ConnectionConfig } from '../contracts/connection';
 /** 与后端 `ORACLE_CONNECT_BY_OPTION` / `ORACLE_SID` 一致：`options` 里这一项为 `sid` 就按 SID 连 */
 export const ORACLE_CONNECT_BY_OPTION = 'connectBy';
 export const ORACLE_SID = 'sid';
+/** 与后端 `ORACLE_WALLET_DIR_OPTION` 一致：单连接 Wallet 目录（内联写入 TCPS 描述符，不改全局 TNS_ADMIN） */
+export const ORACLE_WALLET_DIR_OPTION = 'walletDir';
 /** 新建连接时预填的服务名：Oracle Free / 23ai 的默认 PDB */
 export const ORACLE_DEFAULT_SERVICE = 'FREEPDB1';
 
@@ -29,4 +31,14 @@ export function withOracleSid(config: ConnectByToggled, enabled: boolean): Conne
     };
   }
   return { options: rest, database: database === '' ? ORACLE_DEFAULT_SERVICE : database };
+}
+
+export function withOracleWalletDir(
+  options: Record<string, string> | undefined,
+  walletDir: string
+): Record<string, string> {
+  const rest = Object.fromEntries(
+    Object.entries(options ?? {}).filter(([name]) => name !== ORACLE_WALLET_DIR_OPTION)
+  );
+  return walletDir.trim() === '' ? rest : { ...rest, [ORACLE_WALLET_DIR_OPTION]: walletDir };
 }

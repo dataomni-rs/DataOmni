@@ -93,10 +93,11 @@ export function CsvImportDialog({
 
   const [mappings, setMappings] = useState<ColumnMapping[]>([]);
   const [batchSize, setBatchSize] = useState(500);
-  const [strategy, setStrategy] = useState<Strategy>('single-transaction');
+  const [strategy, setStrategy] = useState<Strategy>(dialect === 'clickhouse' ? 'per-batch' : 'single-transaction');
   const [onError, setOnError] = useState<OnError>('abort');
-  // 跳过坏行要保存点；没有保存点的库（DuckDB）只能每批一个事务地跳过
-  const strategyLocked = onError === 'skip' && !canSkipInsideOneTransaction(dialect);
+  const nonTransactionalDialect = dialect === 'clickhouse';
+  // ClickHouse 无事务只能显式分批追加；无保存点的库（DuckDB）跳过坏行时只能每批一个事务
+  const strategyLocked = nonTransactionalDialect || (onError === 'skip' && !canSkipInsideOneTransaction(dialect));
   const effectiveStrategy: Strategy = strategyLocked ? 'per-batch' : strategy;
 
   const startTask = useTaskStore((state) => state.start);
@@ -270,6 +271,7 @@ export function CsvImportDialog({
               batchSize={batchSize}
               strategy={effectiveStrategy}
               strategyLocked={strategyLocked}
+              nonTransactional={nonTransactionalDialect}
               onErrorPolicy={onError}
               onBatchSizeChange={setBatchSize}
               onStrategyChange={setStrategy}
@@ -582,6 +584,7 @@ function RunStep({
   batchSize,
   strategy,
   strategyLocked,
+  nonTransactional,
   onErrorPolicy,
   onBatchSizeChange,
   onStrategyChange,
@@ -591,6 +594,8 @@ function RunStep({
   strategy: Strategy;
   /** 这个组合只有一种策略做得到：控件照样显示、按不动，下面说为什么 */
   strategyLocked: boolean;
+  /** ClickHouse 等无通用事务引擎：显式警示分批追加不可回滚 */
+  nonTransactional: boolean;
   onErrorPolicy: OnError;
   onBatchSizeChange: (value: number) => void;
   onStrategyChange: (value: Strategy) => void;
@@ -600,6 +605,11 @@ function RunStep({
 
   return (
     <div className="space-y-3">
+      {nonTransactional && (
+        <p className="rounded-control border border-warning-line bg-warning-soft px-3 py-2 text-xs text-warning">
+          {t('import.clickhouseNoTransaction')}
+        </p>
+      )}
       <Field label={t('import.batchSize')}>
         <div className="space-y-1">
           <SegmentedControl<string>
@@ -623,7 +633,11 @@ function RunStep({
             disabled={strategyLocked}
           />
           <p className="text-xs text-fg-subtle">
-            {strategyLocked ? t('import.strategy.lockedBySkip') : t(`import.strategy.${strategy}Note`)}
+            {nonTransactional
+              ? t('import.strategy.lockedByClickHouse')
+              : strategyLocked
+                ? t('import.strategy.lockedBySkip')
+                : t(`import.strategy.${strategy}Note`)}
           </p>
         </div>
       </Field>

@@ -4,8 +4,10 @@ import {
   ORACLE_CONNECT_BY_OPTION,
   ORACLE_DEFAULT_SERVICE,
   ORACLE_SID,
+  ORACLE_WALLET_DIR_OPTION,
   isOracleSid,
-  withOracleSid
+  withOracleSid,
+  withOracleWalletDir
 } from './oracleConnection';
 
 describe('Oracle 按 SID 连接', () => {
@@ -30,5 +32,15 @@ describe('Oracle 按 SID 连接', () => {
     const sid = withOracleSid({ options: {}, database: ORACLE_DEFAULT_SERVICE }, true);
     expect(sid.database).toBe('');
     expect(withOracleSid(sid, false).database).toBe(ORACLE_DEFAULT_SERVICE);
+  });
+
+  it('Wallet 目录为空时移除键，有值时保留其他选项', () => {
+    expect(withOracleWalletDir({ [ORACLE_CONNECT_BY_OPTION]: ORACLE_SID }, '/opt/wallet')).toEqual({
+      [ORACLE_CONNECT_BY_OPTION]: ORACLE_SID,
+      [ORACLE_WALLET_DIR_OPTION]: '/opt/wallet'
+    });
+    expect(withOracleWalletDir({ [ORACLE_WALLET_DIR_OPTION]: '/opt/wallet', other: '1' }, '  ')).toEqual({
+      other: '1'
+    });
   });
 });

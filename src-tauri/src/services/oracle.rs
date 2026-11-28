@@ -68,6 +68,8 @@ pub const ORACLE_SCHEME: &str = "oracle://";
 pub const ORACLE_CLIENT_MISSING: &str = "DATAOMNI_ORACLE_CLIENT_MISSING";
 /// Instant Client 在，但加载失败（缺系统库、平台不对）。数据是 ODPI-C 的原话
 pub const ORACLE_CLIENT_LOAD_FAILED: &str = "DATAOMNI_ORACLE_CLIENT_LOAD_FAILED";
+/// Oracle TCPS / Wallet 配置无效（路径含描述符注入字符或目录不存在）
+pub const ORACLE_TLS_WALLET_INVALID: &str = "DATAOMNI_ORACLE_TLS_WALLET_INVALID";
 
 /// 这条语句自己就在开、关事务：关掉自动提交时不用为它做什么，自动提交开着时
 /// 也不该在它后面再提交一次
@@ -179,8 +181,11 @@ pub use disabled::*;
 
 #[cfg(feature = "oracle")]
 mod imp {
-  use super::{controls_transaction, ORACLE_CLIENT_LOAD_FAILED, ORACLE_CLIENT_MISSING};
-  use crate::models::ConnectionProfile;
+  use super::{
+    controls_transaction, ORACLE_CLIENT_LOAD_FAILED, ORACLE_CLIENT_MISSING,
+    ORACLE_TLS_WALLET_INVALID,
+  };
+  use crate::models::{ConnectionProfile, TlsMode};
   use crate::services::query_error::QueryErrorDetails;
   use crate::services::query_error::{CONNECTION_LOST, CONNECTION_LOST_CODE};
   use crate::services::query_executor::{
@@ -344,22 +349,58 @@ mod imp {
     })
   }
 
+  /// 校验写入 TNS 连接描述符的片段（主机/服务名/Wallet 目录），阻断括号与换行符描述符注入
+  fn has_tns_meta_char(value: &str) -> bool {
+    value.chars().any(|c| matches!(c, '(' | ')' | '"' | '\r' | '\n' | '\0'))
+  }
+
   /// 连上一台 Oracle 需要知道的全部。
   ///
-  /// 默认用 Easy Connect（`//host:port/service`），`database` 那一格填的是服务名。按 SID 连
-  /// （[`ConnectionProfile::oracle_sid`]）时那一格是 SID：Easy Connect 写不了 SID，换成完整的连接描述符。
-  /// TLS（要钱包）不做。
+  /// - TLS 禁用时：默认 Easy Connect（`//host:port/service`），按 SID 时生成 TCP 描述符。
+  /// - TLS 开启时（`EG0-E2` / `EG8`）：生成单连接 `PROTOCOL=TCPS` 描述符，按需内联
+  ///   `SECURITY=(MY_WALLET_DIRECTORY="...")(SSL_SERVER_DN_MATCH=YES|NO)`，全程绝不修改
+  ///   进程全局 `TNS_ADMIN` 环境变量，避免多线程 UB 与跨连接污染。
   #[derive(Clone)]
   pub struct OracleTarget {
     connect_string: String,
     username: String,
     password: String,
+    wallet_dir: Option<String>,
+    config_error: Option<String>,
   }
 
   impl OracleTarget {
     pub fn from_profile(profile: &ConnectionProfile) -> Self {
       let name = profile.database.as_deref().unwrap_or("");
-      let connect_string = if profile.oracle_sid() {
+      let tls = profile.effective_tls_mode();
+      let wallet_dir = profile.oracle_wallet_dir().map(str::to_string);
+      let mut config_error = None;
+
+      let connect_string = if tls != TlsMode::Disabled {
+        let host = profile.host.trim_start_matches('[').trim_end_matches(']');
+        if has_tns_meta_char(host)
+          || has_tns_meta_char(name)
+          || wallet_dir.as_deref().is_some_and(has_tns_meta_char)
+        {
+          config_error = Some(format!(
+            "{ORACLE_TLS_WALLET_INVALID}: host, service/SID, or wallet directory contains invalid TNS descriptor characters"
+          ));
+        }
+        let target_clause = if profile.oracle_sid() {
+          format!("(SID={name})")
+        } else {
+          format!("(SERVICE_NAME={name})")
+        };
+        let dn_match = if tls == TlsMode::VerifyFull { "YES" } else { "NO" };
+        let wallet_clause = match &wallet_dir {
+          Some(dir) => format!("(MY_WALLET_DIRECTORY=\"{dir}\")"),
+          None => String::new(),
+        };
+        format!(
+          "(DESCRIPTION=(ADDRESS=(PROTOCOL=TCPS)(HOST={host})(PORT={}))(CONNECT_DATA={target_clause})(SECURITY={wallet_clause}(SSL_SERVER_DN_MATCH={dn_match})))",
+          profile.port
+        )
+      } else if profile.oracle_sid() {
         // 描述符里的地址由括号分隔，IPv6 不加方括号
         let host = profile.host.trim_start_matches('[').trim_end_matches(']');
         format!(
@@ -374,7 +415,24 @@ mod imp {
         connect_string,
         username: profile.username.clone(),
         password: profile.password.clone(),
+        wallet_dir: (tls != TlsMode::Disabled).then_some(wallet_dir).flatten(),
+        config_error,
       }
+    }
+
+    fn validate_tls(&self) -> Result<(), QueryError> {
+      if let Some(err) = &self.config_error {
+        return Err(QueryError::message(err.clone()));
+      }
+      if let Some(dir) = &self.wallet_dir {
+        let path = Path::new(dir);
+        if !path.is_dir() {
+          return Err(QueryError::message(format!(
+            "{ORACLE_TLS_WALLET_INVALID}: wallet directory does not exist: {dir}"
+          )));
+        }
+      }
+      Ok(())
     }
   }
 
@@ -395,6 +453,7 @@ mod imp {
   NLS_NUMERIC_CHARACTERS = '.,'";
 
   pub async fn connect(target: &OracleTarget) -> Result<Arc<Connection>, QueryError> {
+    target.validate_tls()?;
     let target = target.clone();
     let attempt = blocking(move || {
       ensure_client()?;
@@ -1559,6 +1618,44 @@ FROM TABLE(DBMS_XPLAN.DISPLAY('PLAN_TABLE', 'DATAOMNI', 'TYPICAL'))"#;
         "CREATE OR REPLACE PROCEDURE p AS BEGIN NULL; END;"
       );
       assert_eq!(statement_text("CREATE TABLE t (id NUMBER);"), "CREATE TABLE t (id NUMBER)");
+    }
+
+    #[test]
+    fn tcps_descriptor_embeds_wallet_directory_and_dn_match_per_connection() {
+      use crate::models::ORACLE_WALLET_DIR_OPTION;
+      let mut profile = ConnectionProfile {
+        db_type: crate::models::DatabaseType::Oracle,
+        host: "adb.region.oraclecloud.com".to_string(),
+        port: 1522,
+        database: Some("mydb_high".to_string()),
+        tls_mode: Some(TlsMode::VerifyFull),
+        options: [(ORACLE_WALLET_DIR_OPTION.to_string(), "/etc/oracle/wallet".to_string())].into(),
+        ..ConnectionProfile::default()
+      };
+      let full = OracleTarget::from_profile(&profile);
+      assert_eq!(
+        full.connect_string,
+        "(DESCRIPTION=(ADDRESS=(PROTOCOL=TCPS)(HOST=adb.region.oraclecloud.com)(PORT=1522))(CONNECT_DATA=(SERVICE_NAME=mydb_high))(SECURITY=(MY_WALLET_DIRECTORY=\"/etc/oracle/wallet\")(SSL_SERVER_DN_MATCH=YES)))"
+      );
+
+      // 1-way TCPS without wallet + VerifyCa sets SSL_SERVER_DN_MATCH=NO
+      profile.tls_mode = Some(TlsMode::VerifyCa);
+      profile.options.clear();
+      let one_way = OracleTarget::from_profile(&profile);
+      assert_eq!(
+        one_way.connect_string,
+        "(DESCRIPTION=(ADDRESS=(PROTOCOL=TCPS)(HOST=adb.region.oraclecloud.com)(PORT=1522))(CONNECT_DATA=(SERVICE_NAME=mydb_high))(SECURITY=(SSL_SERVER_DN_MATCH=NO)))"
+      );
+      assert!(one_way.validate_tls().is_ok());
+
+      // Descriptor injection characters in wallet path are rejected
+      profile.options.insert(
+        ORACLE_WALLET_DIR_OPTION.to_string(),
+        "/tmp/bad)(CONNECT_DATA=(SID=EVIL)".to_string(),
+      );
+      let injected = OracleTarget::from_profile(&profile);
+      let err = injected.validate_tls().expect_err("must reject TNS metacharacters");
+      assert!(err.message.starts_with(ORACLE_TLS_WALLET_INVALID), "{err}");
     }
   }
 }

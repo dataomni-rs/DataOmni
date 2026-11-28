@@ -348,5 +348,5 @@ export function importColumns(
  * 后端也拒绝这个组合（`CSV_SKIP_NEEDS_SAVEPOINTS`）
  */
 export function canSkipInsideOneTransaction(dialect: SqlIdentifierDialect): boolean {
-  return dialect !== 'duckdb';
+  return dialect !== 'duckdb' && dialect !== 'clickhouse';
 }
