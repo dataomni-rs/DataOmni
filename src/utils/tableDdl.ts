@@ -419,7 +419,7 @@ export function columnDefaultSql(
   if (raw == null) {
     return null;
   }
-  if (dialect === 'oracle') {
+  if (dialect === 'oracle' || dialect === 'dameng') {
     // `DATA_DEFAULT` 是 LONG，原样带着结尾的空白（SQL 里 TRIM 不了它）；默认值去不掉，
     // 只能 `DEFAULT NULL`，之后目录里是字面的 `NULL`——那就是没有默认值
     const trimmed = raw.trim();
@@ -450,7 +450,7 @@ function columnDefinition(
   return [
     quoteSqlIdentifier(column.name, dialect),
     column.dataType.trim(),
-    ...(dialect === 'oracle' ? [...defaultValue, ...nullability] : [...nullability, ...defaultValue])
+    ...(dialect === 'oracle' || dialect === 'dameng' ? [...defaultValue, ...nullability] : [...nullability, ...defaultValue])
   ].join(' ');
 }
 
@@ -590,6 +590,9 @@ export function buildTableDdl(request: TableDdlRequest): DdlPlan {
   }
   if (dialect === 'oracle') {
     return buildOracleTableDdl(request);
+  }
+  if (dialect === 'dameng') {
+    return buildDamengTableDdl(request);
   }
   const statements: string[] = [];
   const refusals: DdlRefusal[] = [];
@@ -949,6 +952,76 @@ function buildOracleTableDdl(request: TableDdlRequest): DdlPlan {
     statements.push(`ALTER TABLE ${current} ${clauses.join(' ')}`);
   }
   // 改表名放最后：前面几条都还在用旧名字。新名字不带 schema，Oracle 不收
+  if (request.newTableName !== request.table) {
+    statements.push(`ALTER TABLE ${current} RENAME TO ${quote(request.newTableName)}`);
+  }
+  return { statements, refusals, impacts };
+}
+
+/**
+ * 达梦 DM8 的改结构：
+ *
+ * - 与 Oracle 同样每条 DDL 隐式提交，且达梦标准 SQL 语法推荐每条 `ALTER TABLE` 执行单个动作
+ *   （`RENAME COLUMN`、`DROP COLUMN`、`MODIFY`、`ADD COLUMN`、`RENAME TO` 各自成句，
+ *   避免多子句混拼在不同兼容模式下报语法错）。
+ * - `MODIFY` 只写改动的项，顺序与建表一致：`类型` → `DEFAULT` → `NULL / NOT NULL`。
+ * - 删列排在改列与加列之前，保证「删同名列再重建」成立；改表名排在最后。
+ * - 自增与虚拟列仅允许改名，其余改动点名拒绝。
+ */
+function buildDamengTableDdl(request: TableDdlRequest): DdlPlan {
+  const current = tableReference(request, request.table);
+  const quote = (name: string) => quoteSqlIdentifier(name, 'dameng');
+  const refusals: DdlRefusal[] = [];
+  const impacts: DdlImpact[] = [];
+  const renames: string[] = [];
+  const drops: string[] = [];
+  const modifies: string[] = [];
+  const adds: string[] = [];
+
+  for (const column of request.columns) {
+    const origin = column.origin;
+    if (column.dropped) {
+      if (origin) {
+        drops.push(`ALTER TABLE ${current} DROP COLUMN ${quote(origin.name)}`);
+        impacts.push({ kind: 'drop-column', column: origin.name });
+      }
+      continue;
+    }
+    if (!origin) {
+      if (!isBlankDraft(column)) {
+        adds.push(`ALTER TABLE ${current} ADD COLUMN ${addColumnDefinition(column, 'dameng')}`);
+      }
+      continue;
+    }
+
+    const change = diffColumn(column, 'dameng');
+    if (change.renamed) {
+      renames.push(`ALTER TABLE ${current} RENAME COLUMN ${quote(origin.name)} TO ${quote(column.name)}`);
+    }
+    const others = changedDdlActions(change).filter((action) => action !== 'rename-column');
+    if (others.length === 0) {
+      continue;
+    }
+    if (origin.is_generated) {
+      for (const action of others) {
+        refusals.push({ column: column.name, action, reason: 'ddl.refuse.oracleGeneratedColumn' });
+      }
+      continue;
+    }
+    const parts = [quote(column.name)];
+    if (change.typeChanged) {
+      parts.push(column.dataType.trim());
+    }
+    if (change.defaultChanged) {
+      parts.push(`DEFAULT ${column.defaultValue ?? 'NULL'}`);
+    }
+    if (change.nullabilityChanged) {
+      parts.push(column.nullable ? 'NULL' : 'NOT NULL');
+    }
+    modifies.push(`ALTER TABLE ${current} MODIFY ${parts.join(' ')}`);
+  }
+
+  const statements = [...renames, ...drops, ...modifies, ...adds];
   if (request.newTableName !== request.table) {
     statements.push(`ALTER TABLE ${current} RENAME TO ${quote(request.newTableName)}`);
   }

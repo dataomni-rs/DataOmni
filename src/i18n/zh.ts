@@ -439,9 +439,11 @@ export const zh = {
   'ddl.cockroachCommitsEach': 'CockroachDB 上改结构的语句逐条执行、各自提交：这 {count} 条语句逐条生效，不是一个事务。中途有一条失败时，前面的已经改了。',
   'ddl.mysqlCommitsEach': "MySQL 的每条 DDL 都自己提交：这 {count} 条语句逐条生效，不是一个事务。中途有一条失败时，前面的已经建好了。",
   'ddl.oracleCommitsEach': 'Oracle 的每条 DDL 都自己提交：这 {count} 条语句逐条生效，不是一个事务。中途有一条失败时，前面的已经改了。',
+  'ddl.damengCommitsEach': '达梦 DM8 的每条 DDL 都自己提交：这 {count} 条语句逐条生效，不是一个事务。中途有一条失败时，前面的已经改了。',
   'ddl.cockroachCommitsEach.one': 'CockroachDB 上改结构的语句逐条执行、各自提交。',
   'ddl.mysqlCommitsEach.one': 'MySQL 的每条 DDL 都自己提交。',
   'ddl.oracleCommitsEach.one': 'Oracle 的每条 DDL 都自己提交。',
+  'ddl.damengCommitsEach.one': '达梦 DM8 的每条 DDL 都自己提交。',
   'ddl.duckdbIndexesBlock': '这张表上有 CREATE INDEX 建的索引、或者被别的表的外键引用着时，DuckDB 会拒绝改列（类型、可空）、改名与删列，报「entries that depend on it」；加列与改默认值不受影响。整批在一个事务里，被拒时什么都不会改；要改就先删掉索引或外键，改完再建回来。',
   'ddl.mysqlRestates': 'MySQL 只能重述整段列定义。上面的语句就是将要执行的全部内容——没有出现在里面的属性会被丢掉。',
 

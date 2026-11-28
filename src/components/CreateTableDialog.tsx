@@ -72,8 +72,8 @@ export function CreateTableDialog({
   const [drafts, setDrafts] = useState<ColumnDraft[]>([
     {
       ...BLANK,
-      // 名字会被引号括起来：Oracle 里带引号的小写名字大小写敏感，以后每次都得加引号写
-      name: dialect === 'oracle' ? 'ID' : 'id',
+      // 名字会被引号括起来：Oracle / 达梦里带引号的小写名字大小写敏感，以后每次都得加引号写
+      name: dialect === 'oracle' || dialect === 'dameng' ? 'ID' : 'id',
       dataType: defaultKeyType(dialect),
       nullable: false,
       primaryKey: true
@@ -270,6 +270,9 @@ function defaultKeyType(dialect: SqlIdentifierDialect): string {
   }
   if (dialect === 'oracle') {
     return 'NUMBER(10) GENERATED ALWAYS AS IDENTITY';
+  }
+  if (dialect === 'dameng') {
+    return 'BIGINT IDENTITY(1,1)';
   }
   return dialect === 'mysql' ? 'INT AUTO_INCREMENT' : 'INTEGER';
 }

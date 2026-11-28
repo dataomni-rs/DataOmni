@@ -91,7 +91,8 @@ const IDENTIFIER_MAX_BYTES: Partial<Record<CreatableDialect, number>> = {
   postgresql: 63,
   mysql: 64,
   sqlserver: 128,
-  oracle: 128
+  oracle: 128,
+  dameng: 128
 };
 
 /** 表名、列名比较时不分大小写：设计里同时有 `Users` 和 `users` 不会是有意的 */

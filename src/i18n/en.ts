@@ -423,9 +423,11 @@ export const en: Translations = {
   'ddl.cockroachCommitsEach': 'On CockroachDB, schema statements run one at a time and each commits on its own: these {count} statements take effect one by one, not as one transaction. If one fails midway, the ones before it have already been applied.',
   'ddl.mysqlCommitsEach': "Every MySQL DDL statement commits on its own: these {count} statements take effect one by one, not as one transaction. If one fails midway, the ones before it have already been created.",
   'ddl.oracleCommitsEach': 'Every Oracle DDL statement commits on its own: these {count} statements take effect one by one, not as one transaction. If one fails midway, the ones before it have already been applied.',
+  'ddl.damengCommitsEach': 'Every Dameng DM8 DDL statement commits on its own: these {count} statements take effect one by one, not as one transaction. If one fails midway, the ones before it have already been applied.',
   'ddl.cockroachCommitsEach.one': 'On CockroachDB, schema statements run one at a time and each commits on its own.',
   'ddl.mysqlCommitsEach.one': 'Every MySQL DDL statement commits on its own.',
   'ddl.oracleCommitsEach.one': 'Every Oracle DDL statement commits on its own.',
+  'ddl.damengCommitsEach.one': 'Every Dameng DM8 DDL statement commits on its own.',
   'ddl.duckdbIndexesBlock': 'If this table has indexes created with CREATE INDEX, or another table’s foreign key references it, DuckDB refuses to change a column’s type or nullability, rename, or drop columns (“entries that depend on it”); adding columns and changing defaults still work. The batch runs in one transaction, so a refusal changes nothing; to proceed, drop the index or foreign key, make the change, and recreate it.',
   'ddl.mysqlRestates': 'MySQL can only restate a whole column definition. The statements above are exactly what will run — anything not in them is dropped.',
 

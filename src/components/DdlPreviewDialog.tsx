@@ -69,8 +69,9 @@ export function DdlPreviewDialog({
   // 这句提示只在真的发了这种语句时出现
   const restates = dialect === 'mysql'
     && plan.statements.some((sql) => sql.includes('MODIFY COLUMN') || sql.includes('CHANGE COLUMN'));
-  // Oracle 的 DDL 逐条隐式提交：只有一条时它本身是原子的，不用多说
+  // Oracle / 达梦 DM8 的 DDL 逐条隐式提交：只有一条时它本身是原子的，不用多说
   const commitsEach = dialect === 'oracle' && plan.statements.length > 1;
+  const damengCommitsEach = dialect === 'dameng' && plan.statements.length > 1;
   // MySQL 的 DDL 同样逐条隐式提交，放进事务也没用：建到第五张失败时前四张已经在了
   const mysqlCommitsEach = dialect === 'mysql'
     && plan.statements.filter((sql) => /^\s*(CREATE|ALTER|DROP)\b/i.test(sql)).length > 1;
@@ -165,6 +166,11 @@ export function DdlPreviewDialog({
           {commitsEach && (
             <p className="text-xs text-fg-subtle">
               {t('ddl.oracleCommitsEach', { count: plan.statements.length })}
+            </p>
+          )}
+          {damengCommitsEach && (
+            <p className="text-xs text-fg-subtle">
+              {t('ddl.damengCommitsEach', { count: plan.statements.length })}
             </p>
           )}
 

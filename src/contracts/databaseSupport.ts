@@ -149,8 +149,8 @@ export type PendingFeature =
  */
 export const PENDING_FEATURES: Readonly<Partial<Record<DatabaseType, readonly PendingFeature[]>>> = {
   [DatabaseType.ClickHouse]: ['resultEditing', 'transactions', 'structureEditing', 'import'],
-  // 达梦 DM8 ODBC `EXPLAIN` 不返回结果集游标（见 rfcs/driver-and-gap-closure.md §2.2），结构可视化改表待后续迭代
-  [DatabaseType.Dameng]: ['explain', 'structureEditing']
+  // 达梦 DM8 ODBC `EXPLAIN` 不返回结果集游标（待 EG0-E1 真库进一步核验）；可视化建表与改结构已随 EG1 开放
+  [DatabaseType.Dameng]: ['explain']
 };
 
 /**
