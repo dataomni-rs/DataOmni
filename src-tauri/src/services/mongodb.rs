@@ -1081,6 +1081,8 @@ fn index_row(index: &Document) -> MongoIndex {
 pub const MONGO_INDEX_KEYS_EMPTY: &str = "DATAOMNI_MONGO_INDEX_KEYS_EMPTY";
 /// 一模一样的索引已经有了，服务端什么都没做。数据是索引名
 pub const MONGO_INDEX_EXISTS: &str = "DATAOMNI_MONGO_INDEX_EXISTS";
+/// `collMod` 改索引参数非法（如试图改 `_id_`、负数 TTL 或未提供任何修改项）
+pub const MONGO_INDEX_MODIFY_INVALID: &str = "DATAOMNI_MONGO_INDEX_MODIFY_INVALID";
 
 /// 建索引。`keys` 与 `options` 就是 mongosh 里 `createIndex(keys, options)` 的两个参数，
 /// 返回索引名。
@@ -1135,6 +1137,62 @@ pub async fn drop_index(
     "index": name,
     "maxTimeMS": i64::try_from(timeout.as_millis()).unwrap_or(i64::MAX),
   };
+  let db = client.database(database);
+  let work = async {
+    db.run_command(command).await.map_err(describe_error)?;
+    Ok(())
+  };
+  with_deadline(timeout, work).await
+}
+
+/// 组装 `collMod` 索引修改命令，拒绝 `_id_`、空改动与负 TTL 秒数（EG5）
+pub fn build_modify_index_command(
+  collection: &str,
+  name: &str,
+  hidden: Option<bool>,
+  expire_after_seconds: Option<i64>,
+  timeout: Duration,
+) -> Result<Document, String> {
+  let trimmed = name.trim();
+  if trimmed.is_empty() || trimmed == "_id_" {
+    return Err(format!("{MONGO_INDEX_MODIFY_INVALID}: cannot modify _id_ or empty index name"));
+  }
+  if hidden.is_none() && expire_after_seconds.is_none() {
+    return Err(format!("{MONGO_INDEX_MODIFY_INVALID}: specify hidden or expireAfterSeconds"));
+  }
+  if let Some(seconds) = expire_after_seconds {
+    if seconds < 0 {
+      return Err(format!(
+        "{MONGO_INDEX_MODIFY_INVALID}: expireAfterSeconds must be >= 0 (got {seconds})"
+      ));
+    }
+  }
+  let mut index = doc! { "name": trimmed };
+  if let Some(hidden) = hidden {
+    index.insert("hidden", hidden);
+  }
+  if let Some(seconds) = expire_after_seconds {
+    index.insert("expireAfterSeconds", seconds);
+  }
+  Ok(doc! {
+    "collMod": collection,
+    "index": index,
+    "maxTimeMS": i64::try_from(timeout.as_millis()).unwrap_or(i64::MAX),
+  })
+}
+
+/// 通过 `collMod` 修改既有索引的 `hidden` 或 TTL `expireAfterSeconds`（拒绝修改 `_id_`）
+pub async fn modify_index(
+  client: &Client,
+  database: &str,
+  collection: &str,
+  name: &str,
+  hidden: Option<bool>,
+  expire_after_seconds: Option<i64>,
+  timeout: Duration,
+) -> Result<(), String> {
+  let command =
+    build_modify_index_command(collection, name, hidden, expire_after_seconds, timeout)?;
   let db = client.database(database);
   let work = async {
     db.run_command(command).await.map_err(describe_error)?;
@@ -2359,5 +2417,35 @@ mod tests {
     let (rows, bytes) = writer.finish().expect("finish empty");
     assert_eq!((rows, bytes), (0, 3));
     assert_eq!(empty_out, b"[]\n");
+  }
+
+  #[test]
+  fn modify_index_command_validates_id_ttl_and_hidden_options() {
+    let t = Duration::from_secs(5);
+    assert!(build_modify_index_command("orders", "_id_", Some(true), None, t)
+      .expect_err("must reject _id_")
+      .starts_with(MONGO_INDEX_MODIFY_INVALID));
+    assert!(build_modify_index_command("orders", "  ", Some(true), None, t)
+      .expect_err("must reject blank")
+      .starts_with(MONGO_INDEX_MODIFY_INVALID));
+    assert!(build_modify_index_command("orders", "createdAt_1", None, None, t)
+      .expect_err("must reject empty patch")
+      .starts_with(MONGO_INDEX_MODIFY_INVALID));
+    assert!(build_modify_index_command("orders", "createdAt_1", None, Some(-1), t)
+      .expect_err("must reject negative ttl")
+      .starts_with(MONGO_INDEX_MODIFY_INVALID));
+
+    let hide = build_modify_index_command("orders", "email_1", Some(true), None, t).expect("hide");
+    assert_eq!(hide.get_str("collMod"), Ok("orders"));
+    let idx = hide.get_document("index").expect("index doc");
+    assert_eq!(idx.get_str("name"), Ok("email_1"));
+    assert_eq!(idx.get_bool("hidden"), Ok(true));
+    assert!(!idx.contains_key("expireAfterSeconds"));
+
+    let ttl = build_modify_index_command("sessions", "exp_1", Some(false), Some(3600), t)
+      .expect("ttl + unhide");
+    let idx = ttl.get_document("index").expect("index doc");
+    assert_eq!(idx.get_bool("hidden"), Ok(false));
+    assert_eq!(idx.get_i64("expireAfterSeconds"), Ok(3600));
   }
 }

@@ -312,6 +312,33 @@ pub async fn mongodb_drop_index(
   mongodb::drop_index(&client, &database, &collection, &name, timeout).await
 }
 
+/// 修改索引属性（`collMod`：隐藏/取消隐藏或调整 TTL `expireAfterSeconds`，拒绝修改 `_id_`）
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn mongodb_modify_index(
+  connection_string: String,
+  database: String,
+  collection: String,
+  name: String,
+  hidden: Option<bool>,
+  expire_after_seconds: Option<i64>,
+  timeout_ms: u64,
+  registry: State<'_, EngineRegistries>,
+) -> Result<(), String> {
+  let timeout = timeout(timeout_ms)?;
+  let client = client(&registry, &connection_string)?;
+  mongodb::modify_index(
+    &client,
+    &database,
+    &collection,
+    &name,
+    hidden,
+    expire_after_seconds,
+    timeout,
+  )
+  .await
+}
+
 /// 执行计划。给了 `pipeline` 就看这条管道，否则看条件与排序
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
