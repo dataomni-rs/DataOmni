@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dropObjectSql, suggestIndexName, truncateTableSql } from './objectDdl';
+import { createIndexSql, dropObjectSql, suggestIndexName, truncateTableSql } from './objectDdl';
 
 describe('起手的索引名', () => {
   it('普通索引 idx_，唯一索引 uq_', () => {
@@ -8,8 +8,16 @@ describe('起手的索引名', () => {
     expect(suggestIndexName('orders', ['code'], true, 'mysql')).toBe('uq_orders_code');
   });
 
-  it('Oracle 写成大写：带引号的小写名字以后每次都得加引号', () => {
+  it('Oracle 与达梦写成大写：带引号的小写名字以后每次都得加引号', () => {
     expect(suggestIndexName('ORDERS', ['CODE'], false, 'oracle')).toBe('IDX_ORDERS_CODE');
+    expect(suggestIndexName('ORDERS', ['CODE'], false, 'dameng')).toBe('IDX_ORDERS_CODE');
+    expect(createIndexSql({
+      schema: 'SYSDBA',
+      table: 'ORDERS',
+      name: 'IDX_ORDERS_CODE',
+      columns: ['CODE'],
+      unique: false
+    }, 'dameng')).toBe('CREATE INDEX "SYSDBA"."IDX_ORDERS_CODE" ON "SYSDBA"."ORDERS" ("CODE")');
   });
 
   it('按字节截，不按字符截', () => {

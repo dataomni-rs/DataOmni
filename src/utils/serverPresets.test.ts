@@ -24,10 +24,20 @@ describe('serverPresetConfig', () => {
       database: 'kingbase',
       username: 'system'
     });
+    expect(serverPresetConfig('doris')).toMatchObject({
+      db_type: DatabaseType.MySQL,
+      port: 9030,
+      username: 'root'
+    });
+    expect(serverPresetConfig('starrocks')).toMatchObject({
+      db_type: DatabaseType.MySQL,
+      port: 9030,
+      username: 'root'
+    });
   });
 
   it('prefers TLS instead of requiring it, so a local server without certificates connects', () => {
-    for (const preset of ['mariadb', 'tidb', 'cockroachdb', 'kingbase'] as const) {
+    for (const preset of ['mariadb', 'tidb', 'cockroachdb', 'kingbase', 'doris', 'starrocks'] as const) {
       expect(serverPresetConfig(preset)).toMatchObject({ tls_mode: 'preferred', ssl: true });
     }
   });
@@ -38,6 +48,8 @@ describe('serverPresetOf', () => {
     expect(serverPresetOf(serverPresetConfig('tidb'))).toBe('tidb');
     expect(serverPresetOf(serverPresetConfig('cockroachdb'))).toBe('cockroachdb');
     expect(serverPresetOf(serverPresetConfig('kingbase'))).toBe('kingbase');
+    expect(serverPresetOf(serverPresetConfig('doris'))).toBe('doris');
+    expect(serverPresetOf(serverPresetConfig('starrocks'))).toBe('starrocks');
   });
 
   it('is empty for a plain MySQL connection, which is what switching back to MySQL produces', () => {

@@ -252,6 +252,52 @@ impl ClickHousePool {
     Err(read_error(response, sql).await)
   }
 
+  /// 显式非事务 CSV 分批追加（EG8）：URL 带 `query=INSERT INTO ... FORMAT CSV` 与
+  /// `format_csv_null_representation=\N`，POST 体直接送已编码好的 CSV 字节，返回服务端写入行数
+  pub async fn insert_csv_batch(
+    &self,
+    insert_sql: &str,
+    csv_body: Vec<u8>,
+  ) -> Result<u64, QueryError> {
+    let query_id = uuid::Uuid::new_v4().to_string();
+    let mut url = self.base.clone();
+    {
+      let mut query = url.query_pairs_mut();
+      if let Some(database) = &self.database {
+        query.append_pair("database", database);
+      }
+      query.append_pair("query", insert_sql);
+      query.append_pair("query_id", &query_id);
+      query.append_pair("format_csv_null_representation", "\\N");
+      if self.read_only.load(std::sync::atomic::Ordering::Acquire) {
+        query.append_pair("readonly", "1");
+      }
+    }
+    let mut builder = self
+      .client
+      .post(url)
+      .header(reqwest::header::CONTENT_TYPE, "text/csv; charset=utf-8")
+      .body(csv_body);
+    if !self.username.is_empty() {
+      builder = builder.header("X-ClickHouse-User", &self.username);
+    }
+    if !self.password.is_empty() {
+      builder = builder.header("X-ClickHouse-Key", &self.password);
+    }
+    let response = builder.send().await.map_err(network_error)?;
+    if !response.status().is_success() {
+      return Err(read_error(response, insert_sql).await);
+    }
+    let written = response
+      .headers()
+      .get("x-clickhouse-summary")
+      .and_then(|value| value.to_str().ok())
+      .and_then(written_rows)
+      .unwrap_or(0);
+    let _ = response.bytes().await;
+    Ok(written)
+  }
+
   /// 目录查询：带服务端参数（`{p1:String}`），不在任何会话里，返回**不带类型标签**的值，
   /// 和插件 `select` 的形状一样
   pub async fn select(
@@ -512,6 +558,15 @@ impl ClickHouseConnection {
       QueryExecutionSummary::Affected { rows_affected } => rows_affected,
       QueryExecutionSummary::Rows { .. } => 0,
     })
+  }
+
+  /// 显式非事务 CSV 分批追加（EG8）
+  pub async fn insert_csv_batch(
+    &mut self,
+    insert_sql: &str,
+    csv_body: Vec<u8>,
+  ) -> Result<u64, QueryError> {
+    self.pool.insert_csv_batch(insert_sql, csv_body).await
   }
 }
 
@@ -1423,5 +1478,42 @@ mod tests {
     assert!(!should_append_readonly_param(Some("1")));
     assert!(!should_append_readonly_param(Some("2")));
     assert!(!should_append_readonly_param(Some(" 2 ")));
+  }
+
+  #[tokio::test]
+  async fn insert_csv_batch_posts_query_and_csv_payload_and_reads_summary() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+      let (mut socket, _) = listener.accept().await.unwrap();
+      let mut buf = vec![0u8; 8192];
+      let n = socket.read(&mut buf).await.unwrap();
+      let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+      let resp = "HTTP/1.1 200 OK\r\nX-ClickHouse-Summary: {\"written_rows\":\"2\"}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+      socket.write_all(resp.as_bytes()).await.unwrap();
+      req
+    });
+
+    let pool = ClickHousePool {
+      client: reqwest::Client::builder().no_proxy().build().unwrap(),
+      base: reqwest::Url::parse(&format!("http://{addr}")).unwrap(),
+      database: Some("analytics".into()),
+      username: "default".into(),
+      password: String::new(),
+      read_only: std::sync::atomic::AtomicBool::new(false),
+    };
+    let written = pool
+      .insert_csv_batch(
+        "INSERT INTO `analytics`.`events` (`id`, `note`) FORMAT CSV",
+        b"\"1\",\"hello\"\n\"2\",\\N\n".to_vec(),
+      )
+      .await
+      .expect("insert csv batch");
+    assert_eq!(written, 2);
+    let raw_req = server.await.unwrap();
+    assert!(raw_req.contains("format_csv_null_representation=%5CN"), "{raw_req}");
+    assert!(raw_req.contains("FORMAT+CSV") || raw_req.contains("FORMAT%20CSV"), "{raw_req}");
+    assert!(raw_req.contains("\"1\",\"hello\"\n\"2\",\\N\n"), "{raw_req}");
   }
 }

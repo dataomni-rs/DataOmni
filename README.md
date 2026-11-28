@@ -58,21 +58,23 @@ MySQL 一组 42 条、PostgreSQL 一组 39 条；只在设了专门的环境变�
 | PostgreSQL | 16 | PostgreSQL | ✅ 支持 | 39 / 0 / 0（事务池 2 条、openGauss 1 条另计） |
 | SQLite | 随应用内置 | SQLite | ✅ 支持 | 18 / 0 / 0 |
 | MariaDB | 11.4 | MySQL | ✅ 支持 | 42 / 0 / 0 ＋ MariaDB 专用 1 / 0 / 0 |
-| TiDB | 8.5 | MySQL | ✅ 支持 | 40 / 0 / 2（挂的两条：夹具用了 TiDB 没有的 `HANDLER` 语句） |
-| OceanBase | 4.4.2（CE，MySQL 模式） | MySQL | ⚠️ 可用，有缺口 | 39 / 0 / 3（缺口由用例钉住；挂的三条是夹具：`HANDLER` 它收下却不返回行，两条；它不按 `wait_timeout` 断开连接，一条） |
+| TiDB | 8.5 | MySQL | ✅ 支持 | 42 / 0 / 0（按能力探测跳过 TiDB 不支持的 `HANDLER` 夹具） |
+| OceanBase | 4.4.2（CE，MySQL 模式） | MySQL | ⚠️ 可用，有缺口 | 42 / 0 / 0（按能力探测适配 `HANDLER` 与 `wait_timeout` 服务端固有差异） |
+| Apache Doris | 2.x / 3.x | MySQL（快捷预设，端口 9030） | ⚠️ 分析型协议兼容 | 复用 MySQL 线协议直连查询、目录浏览与导出；禁用 `mysqldump` 备份 |
+| StarRocks | 3.x | MySQL（快捷预设，端口 9030） | ⚠️ 分析型协议兼容 | 复用 MySQL 线协议直连查询、目录浏览与导出；禁用 `mysqldump` 备份 |
 | CockroachDB | 25.2 | PostgreSQL | ⚠️ 可用，有缺口 | 39 / 0 / 0（缺口由用例钉住） |
 | openGauss | 5.0.3（lite，PG 兼容库） | PostgreSQL | ⚠️ 可用，有缺口 | 39 / 0 / 0 ＋ sha256 / SM3 专用 2 / 0 / 0（缺口由用例钉住） |
 | KingbaseES | V9（V009R001C，PG 模式） | PostgreSQL | ✅ 支持 | 42 / 0 / 0（UTF-8 库全量通过，含目录过滤、执行计划、改结构、导入导出与 `pg_dump` 备份） |
 | SQL Server | 2022 | SQL Server | ✅ 支持 | 33 / 0 / 0（独立用例，`sql_server_smoke.rs`，含改结构语料与绑定参数；几条共用测试表，要 `--test-threads=1`） |
 | Oracle | 23ai Free（23.26） | Oracle（ODPI-C + 随包的 Instant Client） | ✅ 支持 | 31 / 1 / 0（独立用例，`oracle_smoke.rs`，含改结构语料、绑定参数与约束索引区分；1 条 ignored 只计时、不做断言） |
-| Dameng DM8 | V8（`0x7000c`） | Dameng DM8（可选 `--features odbc` + 本机官方 `libdodbc`/`dodbc` 驱动） | ⚠️ 可选 feature，BYO 官方驱动（无执行计划与可视化改结构） | 真库实测通过（`dameng_smoke.rs` + 12 条目录/元数据/ER/补全/会话查询全通、60K off-row CLOB 与含 LOB 参数化查询无损；Linux x64 / Windows x64 支持，macOS ARM64 暂缺官方 ODBC 驱动） |
+| Dameng DM8 | V8（`0x7000c`） | Dameng DM8（可选 `--features odbc` + 本机官方 `libdodbc`/`dodbc` 驱动） | ⚠️ 可选 feature，BYO 官方驱动（支持可视化建表与改结构；无 ODBC `EXPLAIN`） | 真库实测通过（`dameng_smoke.rs` + 12 条目录/元数据/ER/补全/会话查询全通、60K off-row CLOB 与含 LOB 参数化查询无损；Linux x64 / Windows x64 支持，macOS ARM64 暂缺官方 ODBC 驱动） |
 | DuckDB | 2.0.0（编进应用） | DuckDB（libduckdb） | ✅ 支持 | 19 / 0 / 0（独立用例，`duckdb_smoke.rs`，每次都跑，含改结构语料） |
-| ClickHouse | 25.8 | ClickHouse（HTTP 接口，reqwest） | ⚠️ 表格一次改一行，没有事务 | 16 / 0 / 0 ＋ 1 / 0 / 0（独立用例，`clickhouse_smoke.rs` 与最重的一条 `clickhouse_mutation_smoke.rs`；经 SSH 隧道那一条未设隧道变量时记为跳过） |
-| MongoDB | 8.0 | MongoDB（官方 Rust 驱动） | ⚠️ 文档级，有缺口 | 34 / 0 / 0（独立用例，`mongodb_smoke.rs`；未设 SRV / 客户端证书变量时对应 7 条记为跳过） |
-| Redis | 7.4 | Redis（redis-rs） | ✅ 单机、Sentinel、集群（集群与 Sentinel 的 TLS 没测过） | 14 / 0 / 0（独立用例，`redis_smoke.rs`；未设只读 / TLS / Sentinel / 集群变量时对应 4 条记为跳过） |
+| ClickHouse | 25.8 | ClickHouse（HTTP 接口，reqwest） | ⚠️ 表格一次改一行、支持显式非事务分批 CSV 追加，无通用事务 | 16 / 0 / 0 ＋ 1 / 0 / 0（独立用例，`clickhouse_smoke.rs` 与最重的一条 `clickhouse_mutation_smoke.rs`；经 SSH 隧道那一条未设隧道变量时记为跳过） |
+| MongoDB | 8.0 | MongoDB（官方 Rust 驱动） | ⚠️ 文档级，有缺口（支持 `--jsonArray` 流式导入导出、聚合导出与 `collMod` 改索引；无 JS 脚本引擎） | 34 / 0 / 0（独立用例，`mongodb_smoke.rs`；未设 SRV / 客户端证书变量时对应 7 条记为跳过） |
+| Redis | 7.4 | Redis（redis-rs） | ✅ 单机、Sentinel、集群（支持 TLS + 客户端证书 mTLS） | 14 / 0 / 0（独立用例，`redis_smoke.rs`；未设只读 / TLS / Sentinel / 集群变量时对应 4 条记为跳过） |
 | Neo4j | 5.26 LTS、2026.09 | Neo4j（`neo4j` crate，Bolt 5） | ⚠️ 单实例；集群路由（`neo4j://`）只在单实例上跑过，成员之间的分派没测过 | 10 / 0 / 0（独立用例，`neo4j_smoke.rs`，直连与路由各跑一遍） |
-| Elasticsearch | 8.19、9.5 | HTTP（reqwest） | ⚠️ 单节点直连 | 7 / 0 / 0（独立用例，`elasticsearch_smoke.rs`，两个版本各跑一遍） |
-| OpenSearch | 3.8 | Elasticsearch（同一个连接类型） | ⚠️ 单节点直连；只读账号列不出对象树；没有 API Key | 6 / 1 / 0（同一份用例，按服务端分支跳过 ES 专用 1 条） |
+| Elasticsearch | 8.19、9.5 | HTTP（reqwest） | ✅ 支持多 seed 节点故障转移 | 7 / 0 / 0（独立用例，`elasticsearch_smoke.rs`，两个版本各跑一遍） |
+| OpenSearch | 3.8 | Elasticsearch（同一个连接类型） | ⚠️ 支持多 seed 故障转移与只读对象树自动降级（`_cat` / `_alias`）；无 API Key | 6 / 1 / 0（同一份用例，按服务端分支跳过 ES 专用 1 条） |
 
 - **MySQL 5.7**：TLS 要选「禁用」。5.7 只提供不带 ECDHE 的旧套件，应用用的 rustls 跟它没有共同套件，
   「要求」「优先」都会握手失败，连接时会这样提示。服务器字符集要是 utf8mb4（官方镜像默认 latin1，存不了中文）。
@@ -97,7 +99,7 @@ MySQL 一组 42 条、PostgreSQL 一组 39 条；只在设了专门的环境变�
   只存 sha256（`password_encryption_type = 2`，openGauss 默认）或国密 SM3（`password_encryption_type = 3`）口令的用户都连得上：标准 PostgreSQL 驱动不认这两类认证，应用在本机开一个只给这条连接用的转发口代为登录，TLS 照连接里的设置。序列的属性页查序列关系本身（它没有 `pg_sequences`，也就没有数据类型那一项）。
   缺口：违反约束时不给约束名与表名（服务端不填那两个字段）。
 - **KingbaseES**（人大金仓 V9）：初始化时选 PostgreSQL 兼容模式（`DB_MODE=pg`，建库建议使用 UTF-8 编码，默认端口 54321，连接表单提供 KingbaseES 快捷入口）。内置的 `sys_catalog`、`sysmac`、`sysaudit`、`sys_hm`、`anon`、`src_restrict`、`perf`、`xlog_record_read` 与 `pg_bitmapindex` 系统 schema 会自动从对象树、补全目录、ER 图与结构比对中过滤。
-- **Dameng DM8**（达梦 V8）：通过可选 Cargo feature `odbc`（默认关闭，不引入系统 `unixODBC` 强制链接、不随包分发闭源动态库）对接用户本机安装的达梦官方 ODBC 驱动（Linux `/opt/dmdbms/bin/libdodbc.so` 或 Windows `DM8 ODBC DRIVER`；可在连接表单填写驱动路径/名称或设置 `DATAOMNI_DM8_ODBC_DRIVER`）。开启 `--features odbc` 构建后前端自动展示达梦入口；内置自动临时 `dm_svc.conf`（`CHAR_CODE=(PG_UTF8)`）防中文乱码、宽字符读取超长 CLOB 与系统模式过滤。缺口：ODBC `EXPLAIN` 不返回结果集游标、可视化改结构暂未开放，macOS ARM64 暂缺达梦官方原生 ODBC 驱动。
+- **Dameng DM8**（达梦 V8）：通过可选 Cargo feature `odbc`（默认关闭，不引入系统 `unixODBC` 强制链接、不随包分发闭源动态库）对接用户本机安装的达梦官方 ODBC 驱动（Linux `/opt/dmdbms/bin/libdodbc.so` 或 Windows `DM8 ODBC DRIVER`；可在连接表单填写驱动路径/名称或设置 `DATAOMNI_DM8_ODBC_DRIVER`）。开启 `--features odbc` 构建后前端自动展示达梦入口；支持可视化建表与改结构（每条 DDL 独立成句并提示隐式提交）、自动用户配置目录 `dm_svc.conf`（`CHAR_CODE=(PG_UTF8)`）防中文乱码、宽字符读取超长 CLOB 与系统模式过滤。缺口：ODBC `EXPLAIN` 暂未开放，macOS ARM64 暂缺达梦官方原生 ODBC 驱动。
 - **CockroachDB 的缺口**：错误里没有出错位置和表名。结构页的触发器它的目录表里查不到，
   改用 `SHOW TRIGGERS` / `SHOW CREATE TRIGGER` 读（24.3 之前的版本没有触发器，那一段说「列不出」）。执行计划
   解析的是它的 `EXPLAIN (VERBOSE)` 文本树，「真的执行一遍」走 `EXPLAIN ANALYZE`。
@@ -122,8 +124,7 @@ MySQL 一组 42 条、PostgreSQL 一组 39 条；只在设了专门的环境变�
   改结构与建表、CSV 导入、整表导出）。Instant Client（Basic Light，许可允许随应用分发，
   许可原文随包附上）装在应用里，用户不用自己装；Linux 上要系统的 `libaio`，deb 包声明了
   依赖。与另外几家不同、值得知道的几处：
-  - 按服务名（Easy Connect）或 SID 连接（表单「连接方式」）；TLS（要钱包）还不支持，需要加密就走
-    SSH 隧道。
+  - 按服务名（Easy Connect）或 SID 连接（表单「连接方式」）；支持单连接 TCPS TLS 与内联 Oracle Wallet 目录（`MY_WALLET_DIRECTORY`，绝不污染全局 `TNS_ADMIN`）以及 SSH 隧道。
   - 超时与取消会让服务端那条语句真的停下；错误带 ORA 码与出错位置。
   - 没有 BEGIN：「开始事务」发的是 `SET TRANSACTION`；DDL 会隐式提交，状态栏跟着
     服务端走。

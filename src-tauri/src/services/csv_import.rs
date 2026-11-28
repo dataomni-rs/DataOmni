@@ -36,6 +36,8 @@ pub const CSV_VALUE_NOT_CONVERTIBLE: &str = "DATAOMNI_CSV_VALUE_NOT_CONVERTIBLE"
 pub const CSV_TRANSACTION_LOST: &str = "DATAOMNI_CSV_TRANSACTION_LOST";
 /// 单事务里跳过坏行要靠保存点，这个库没有（DuckDB）。界面上本来就选不到这个组合
 pub const CSV_SKIP_NEEDS_SAVEPOINTS: &str = "DATAOMNI_CSV_SKIP_NEEDS_SAVEPOINTS";
+/// ClickHouse 没有通用事务，不支持单事务原子回滚，只接受显式分批追加（EG8）
+pub const CSV_CLICKHOUSE_NO_TRANSACTION: &str = "DATAOMNI_CSV_CLICKHOUSE_NO_TRANSACTION";
 /// 这一行字段数不够。数据是 `实际字段数 · 要取第几个 · 映射到哪一列`
 pub const CSV_ROW_TOO_SHORT: &str = "DATAOMNI_CSV_ROW_TOO_SHORT";
 pub const FILE_OPEN_FAILED: &str = "DATAOMNI_FILE_OPEN_FAILED";
@@ -981,6 +983,17 @@ pub async fn import_csv<'a>(
     .from_reader(open_decoded(&path, encoding)?);
 
   let mut connection = SessionConnection::acquire(pool).await?;
+  if matches!(connection, SessionConnection::ClickHouse(_)) {
+    return import_csv_clickhouse(
+      &mut connection,
+      request,
+      &mut reader,
+      progress,
+      cancelled,
+      paused,
+    )
+    .await;
+  }
   let dialect = Dialect::of(&connection)?;
   if !dialect.has_savepoints()
     && request.strategy == TransactionStrategy::SingleTransaction
@@ -1419,6 +1432,211 @@ async fn drop_unconvertible_rows(
   }
   *batch = kept;
   Ok(true)
+}
+
+/// 为 ClickHouse 构造反引号引用的 `INSERT INTO ... FORMAT CSV` 语句（EG8）
+fn build_clickhouse_insert_csv_sql(
+  schema: Option<&str>,
+  table: &str,
+  columns: &[ImportColumn],
+) -> String {
+  let quote = |ident: &str| format!("`{}`", ident.replace('`', "``"));
+  let qualified = match schema {
+    Some(s) if !s.is_empty() => format!("{}.{}", quote(s), quote(table)),
+    _ => quote(table),
+  };
+  let names = columns.iter().map(|c| quote(&c.target)).collect::<Vec<_>>().join(", ");
+  format!("INSERT INTO {qualified} ({names}) FORMAT CSV")
+}
+
+/// 把一行映射后的 CSV 字段编码为 ClickHouse `FORMAT CSV` 单行字节：
+/// - `None`（命中 `null_text`）写裸 `\N`，由服务端 `format_csv_null_representation=\N` 解析为 NULL；
+/// - 非空值一律双引号包裹（内部 `"` 转 `""`），防止字面 `\N` 或逗号换行被误解析。
+fn encode_clickhouse_csv_row(
+  record: &csv::StringRecord,
+  columns: &[ImportColumn],
+  options: &CsvOptions,
+) -> Result<Vec<u8>, String> {
+  let mut line = Vec::with_capacity(columns.len() * 16);
+  for (idx, column) in columns.iter().enumerate() {
+    if idx > 0 {
+      line.push(b',');
+    }
+    let Some(field) = record.get(column.source) else {
+      return Err(format!(
+        "{CSV_ROW_TOO_SHORT}: {} · {} · {}",
+        record.len(),
+        column.source + 1,
+        column.target
+      ));
+    };
+    match options.to_value(field) {
+      None => line.extend_from_slice(b"\\N"),
+      Some(text) => {
+        line.push(b'"');
+        for byte in text.as_bytes() {
+          if *byte == b'"' {
+            line.extend_from_slice(b"\"\"");
+          } else {
+            line.push(*byte);
+          }
+        }
+        line.push(b'"');
+      }
+    }
+  }
+  line.push(b'\n');
+  Ok(line)
+}
+
+/// ClickHouse 显式非事务分批追加导入（EG8）：
+/// 严禁伪装成单事务原子导入；每批直发 `INSERT INTO ... FORMAT CSV`，失败或取消后
+/// 已提交批次保留在库中（`rolled_back: false`）。
+async fn import_csv_clickhouse<R: std::io::Read>(
+  connection: &mut SessionConnection,
+  request: &ImportRequest,
+  reader: &mut csv::Reader<R>,
+  progress: &mut (dyn FnMut(ImportProgress) + Send),
+  cancelled: &mut (dyn FnMut() -> bool + Send),
+  paused: &mut (dyn FnMut() -> bool + Send),
+) -> Result<ImportSummary, QueryError> {
+  if request.strategy == TransactionStrategy::SingleTransaction {
+    return Err(QueryError::message(CSV_CLICKHOUSE_NO_TRANSACTION));
+  }
+  let SessionConnection::ClickHouse(clickhouse) = connection else {
+    unreachable!("import_csv_clickhouse called only for ClickHouse sessions");
+  };
+
+  let insert_sql =
+    build_clickhouse_insert_csv_sql(request.schema.as_deref(), &request.table, &request.columns);
+  let batch_limit = request.batch_size.clamp(1, 50_000);
+  let mut state = ImportState {
+    rows_read: 0,
+    rows_inserted: 0,
+    rows_failed: 0,
+    errors: Vec::new(),
+    errors_truncated: false,
+  };
+  let mut batch_rows: Vec<(u64, csv::StringRecord, Vec<u8>)> = Vec::with_capacity(batch_limit);
+  let mut aborted = false;
+  let mut was_cancelled = false;
+  let mut last_report = std::time::Instant::now();
+
+  let flush_ch = |rows: &mut Vec<(u64, csv::StringRecord, Vec<u8>)>| -> Vec<u8> {
+    let total_bytes: usize = rows.iter().map(|(_, _, b)| b.len()).sum();
+    let mut payload = Vec::with_capacity(total_bytes);
+    for (_, _, encoded) in rows.iter() {
+      payload.extend_from_slice(encoded);
+    }
+    payload
+  };
+
+  'reading: for record in reader.records() {
+    let record = match record {
+      Ok(record) => record,
+      Err(error) => {
+        state.fail(0, csv_error(error).to_string(), Vec::new());
+        aborted = true;
+        break 'reading;
+      }
+    };
+    let line = record.position().map(|position| position.line()).unwrap_or(0);
+    state.rows_read += 1;
+
+    match encode_clickhouse_csv_row(&record, &request.columns, &request.csv) {
+      Ok(encoded) => batch_rows.push((line, record, encoded)),
+      Err(message) => {
+        state.fail(line, message, record.iter().map(|field| field.to_string()).collect());
+        if request.on_error == ErrorPolicy::Abort {
+          aborted = true;
+          break 'reading;
+        }
+      }
+    }
+
+    if batch_rows.len() < batch_limit {
+      continue;
+    }
+
+    let payload = flush_ch(&mut batch_rows);
+    match clickhouse.insert_csv_batch(&insert_sql, payload).await {
+      Ok(_) => {
+        state.rows_inserted += batch_rows.len() as u64;
+      }
+      Err(batch_error) => {
+        if request.on_error == ErrorPolicy::Skip {
+          for (row_line, rec, encoded) in &batch_rows {
+            match clickhouse.insert_csv_batch(&insert_sql, encoded.clone()).await {
+              Ok(_) => state.rows_inserted += 1,
+              Err(row_err) => state.fail(
+                *row_line,
+                row_err.to_string(),
+                rec.iter().map(|field| field.to_string()).collect(),
+              ),
+            }
+          }
+        } else {
+          let first_line = batch_rows.first().map(|(l, _, _)| *l).unwrap_or(0);
+          state.fail(first_line, batch_error.to_string(), Vec::new());
+          aborted = true;
+        }
+      }
+    }
+    batch_rows.clear();
+    if aborted {
+      break 'reading;
+    }
+    if cancelled() {
+      was_cancelled = true;
+      break 'reading;
+    }
+    while paused() {
+      if cancelled() {
+        was_cancelled = true;
+        break 'reading;
+      }
+      tokio::time::sleep(PAUSE_POLL).await;
+    }
+    if last_report.elapsed() >= PROGRESS_INTERVAL {
+      last_report = std::time::Instant::now();
+      progress(state.progress());
+    }
+  }
+
+  if !aborted && !was_cancelled && !batch_rows.is_empty() {
+    let payload = flush_ch(&mut batch_rows);
+    match clickhouse.insert_csv_batch(&insert_sql, payload).await {
+      Ok(_) => state.rows_inserted += batch_rows.len() as u64,
+      Err(batch_error) => {
+        if request.on_error == ErrorPolicy::Skip {
+          for (row_line, rec, encoded) in &batch_rows {
+            match clickhouse.insert_csv_batch(&insert_sql, encoded.clone()).await {
+              Ok(_) => state.rows_inserted += 1,
+              Err(row_err) => state.fail(
+                *row_line,
+                row_err.to_string(),
+                rec.iter().map(|field| field.to_string()).collect(),
+              ),
+            }
+          }
+        } else {
+          let first_line = batch_rows.first().map(|(l, _, _)| *l).unwrap_or(0);
+          state.fail(first_line, batch_error.to_string(), Vec::new());
+        }
+      }
+    }
+  }
+
+  progress(state.progress());
+  Ok(ImportSummary {
+    rows_read: state.rows_read,
+    rows_inserted: state.rows_inserted,
+    rows_failed: state.rows_failed,
+    errors: state.errors,
+    errors_truncated: state.errors_truncated,
+    rolled_back: false,
+    cancelled: was_cancelled,
+  })
 }
 
 /// 逐行重放，坏行记下来，好行留在库里。
@@ -1977,5 +2195,34 @@ mod tests {
     assert!(summary.rolled_back);
     assert_eq!(summary.rows_inserted, 0);
     assert!(rows_in(&pool).await.is_empty());
+  }
+
+  #[test]
+  fn clickhouse_csv_sql_and_row_encoding_preserve_nulls_and_literal_backslash_n() {
+    let cols = vec![
+      ImportColumn { source: 0, target: "id".into(), target_type: "Int64".into() },
+      ImportColumn { source: 1, target: "note".into(), target_type: "Nullable(String)".into() },
+    ];
+    assert_eq!(
+      build_clickhouse_insert_csv_sql(Some("analytics"), "ev`ents", &cols),
+      "INSERT INTO `analytics`.`ev``ents` (`id`, `note`) FORMAT CSV"
+    );
+    let opts = CsvOptions { delimiter: ",".into(), has_header: true, null_text: "NULL".into() };
+    let rec_null = csv::StringRecord::from(vec!["1", "NULL"]);
+    assert_eq!(
+      encode_clickhouse_csv_row(&rec_null, &cols, &opts).expect("null row"),
+      b"\"1\",\\N\n"
+    );
+    // 字面值 "\N" 与含双引号/逗号的文本都被双引号包裹，绝不会被服务端误认成 NULL
+    let rec_lit = csv::StringRecord::from(vec!["2", "\\N"]);
+    assert_eq!(
+      encode_clickhouse_csv_row(&rec_lit, &cols, &opts).expect("literal \\N"),
+      b"\"2\",\"\\N\"\n"
+    );
+    let rec_quote = csv::StringRecord::from(vec!["3", "a,\"b\""]);
+    assert_eq!(
+      encode_clickhouse_csv_row(&rec_quote, &cols, &opts).expect("quoted"),
+      b"\"3\",\"a,\"\"b\"\"\"\n"
+    );
   }
 }

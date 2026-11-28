@@ -286,6 +286,7 @@ describe('importColumns', () => {
 describe('canSkipInsideOneTransaction', () => {
   it('DuckDB 没有保存点，单事务里跳不了坏行；别家都行', () => {
     expect(canSkipInsideOneTransaction('duckdb')).toBe(false);
+    expect(canSkipInsideOneTransaction('clickhouse')).toBe(false);
     for (const dialect of ['mysql', 'postgresql', 'sqlite', 'sqlserver', 'oracle'] as const) {
       expect(canSkipInsideOneTransaction(dialect)).toBe(true);
     }

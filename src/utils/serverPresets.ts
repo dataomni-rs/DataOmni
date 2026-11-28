@@ -12,7 +12,7 @@ import { createDefaultConfig, DatabaseType } from '../stores/connectionStore';
  *
  * 选的是哪一个记在 `options.server` 里，只供表单与列表显示；后端不读它。
  */
-export type ServerPreset = 'mariadb' | 'tidb' | 'cockroachdb' | 'kingbase';
+export type ServerPreset = 'mariadb' | 'tidb' | 'cockroachdb' | 'kingbase' | 'doris' | 'starrocks';
 
 export const SERVER_PRESET_OPTION = 'server';
 
@@ -73,6 +73,24 @@ export const SERVER_PRESETS: Record<ServerPreset, ServerPresetSpec> = {
     username: 'system',
     tlsMode: 'preferred',
     gapsKey: null
+  },
+  doris: {
+    name: 'Apache Doris',
+    dbType: DatabaseType.MySQL,
+    port: 9030,
+    database: '',
+    username: 'root',
+    tlsMode: 'preferred',
+    gapsKey: 'form.db.gaps.doris'
+  },
+  starrocks: {
+    name: 'StarRocks',
+    dbType: DatabaseType.MySQL,
+    port: 9030,
+    database: '',
+    username: 'root',
+    tlsMode: 'preferred',
+    gapsKey: 'form.db.gaps.starrocks'
   }
 };
 
@@ -102,7 +120,14 @@ export function serverPresetOf(
   profile: Partial<Pick<ConnectionProfile, 'db_type' | 'options'>>
 ): ServerPreset | null {
   const recorded = profile.options?.[SERVER_PRESET_OPTION];
-  if (recorded !== 'mariadb' && recorded !== 'tidb' && recorded !== 'cockroachdb' && recorded !== 'kingbase') {
+  if (
+    recorded !== 'mariadb'
+    && recorded !== 'tidb'
+    && recorded !== 'cockroachdb'
+    && recorded !== 'kingbase'
+    && recorded !== 'doris'
+    && recorded !== 'starrocks'
+  ) {
     return null;
   }
   return SERVER_PRESETS[recorded].dbType === profile.db_type ? recorded : null;

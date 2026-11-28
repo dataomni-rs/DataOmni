@@ -33,7 +33,7 @@ use mongodb::results::CollectionType;
 use mongodb::Client;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
-use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::io::{BufReader, BufWriter, Write};
 use std::path::Path;
 use std::time::Duration;
 
@@ -395,6 +395,25 @@ pub struct MongoAggregatePage {
   pub has_more: bool,
 }
 
+/// 递归扫描阶段与嵌套子管道，拦截所有写阶段（`$out`/`$merge`）与服务端 JS 执行（`$where`/`$function`/`$accumulator`）
+fn find_disallowed_pipeline_operator(value: &Bson) -> Option<String> {
+  match value {
+    Bson::Document(doc) => {
+      for (key, inner) in doc {
+        if matches!(key.as_str(), "$out" | "$merge" | "$where" | "$function" | "$accumulator") {
+          return Some(key.clone());
+        }
+        if let Some(found) = find_disallowed_pipeline_operator(inner) {
+          return Some(found);
+        }
+      }
+      None
+    }
+    Bson::Array(items) => items.iter().find_map(find_disallowed_pipeline_operator),
+    _ => None,
+  }
+}
+
 /// 管道的文字读成阶段列表。只写了一个阶段 `{ $match: … }` 也认，当作只有它的管道
 pub fn parse_pipeline(value: Bson) -> Result<Vec<Document>, String> {
   let stages = match value {
@@ -407,7 +426,7 @@ pub fn parse_pipeline(value: Bson) -> Result<Vec<Document>, String> {
     let Bson::Document(stage) = stage else {
       return Err(format!("{MONGO_PIPELINE_INVALID}: #{}", index + 1));
     };
-    if let Some(writer) = stage.keys().find(|key| *key == "$out" || *key == "$merge") {
+    if let Some(writer) = find_disallowed_pipeline_operator(&Bson::Document(stage.clone())) {
       return Err(format!("{MONGO_PIPELINE_WRITES}: {writer}"));
     }
     pipeline.push(stage);
@@ -1062,6 +1081,8 @@ fn index_row(index: &Document) -> MongoIndex {
 pub const MONGO_INDEX_KEYS_EMPTY: &str = "DATAOMNI_MONGO_INDEX_KEYS_EMPTY";
 /// 一模一样的索引已经有了，服务端什么都没做。数据是索引名
 pub const MONGO_INDEX_EXISTS: &str = "DATAOMNI_MONGO_INDEX_EXISTS";
+/// `collMod` 改索引参数非法（如试图改 `_id_`、负数 TTL 或未提供任何修改项）
+pub const MONGO_INDEX_MODIFY_INVALID: &str = "DATAOMNI_MONGO_INDEX_MODIFY_INVALID";
 
 /// 建索引。`keys` 与 `options` 就是 mongosh 里 `createIndex(keys, options)` 的两个参数，
 /// 返回索引名。
@@ -1116,6 +1137,62 @@ pub async fn drop_index(
     "index": name,
     "maxTimeMS": i64::try_from(timeout.as_millis()).unwrap_or(i64::MAX),
   };
+  let db = client.database(database);
+  let work = async {
+    db.run_command(command).await.map_err(describe_error)?;
+    Ok(())
+  };
+  with_deadline(timeout, work).await
+}
+
+/// 组装 `collMod` 索引修改命令，拒绝 `_id_`、空改动与负 TTL 秒数（EG5）
+pub fn build_modify_index_command(
+  collection: &str,
+  name: &str,
+  hidden: Option<bool>,
+  expire_after_seconds: Option<i64>,
+  timeout: Duration,
+) -> Result<Document, String> {
+  let trimmed = name.trim();
+  if trimmed.is_empty() || trimmed == "_id_" {
+    return Err(format!("{MONGO_INDEX_MODIFY_INVALID}: cannot modify _id_ or empty index name"));
+  }
+  if hidden.is_none() && expire_after_seconds.is_none() {
+    return Err(format!("{MONGO_INDEX_MODIFY_INVALID}: specify hidden or expireAfterSeconds"));
+  }
+  if let Some(seconds) = expire_after_seconds {
+    if seconds < 0 {
+      return Err(format!(
+        "{MONGO_INDEX_MODIFY_INVALID}: expireAfterSeconds must be >= 0 (got {seconds})"
+      ));
+    }
+  }
+  let mut index = doc! { "name": trimmed };
+  if let Some(hidden) = hidden {
+    index.insert("hidden", hidden);
+  }
+  if let Some(seconds) = expire_after_seconds {
+    index.insert("expireAfterSeconds", seconds);
+  }
+  Ok(doc! {
+    "collMod": collection,
+    "index": index,
+    "maxTimeMS": i64::try_from(timeout.as_millis()).unwrap_or(i64::MAX),
+  })
+}
+
+/// 通过 `collMod` 修改既有索引的 `hidden` 或 TTL `expireAfterSeconds`（拒绝修改 `_id_`）
+pub async fn modify_index(
+  client: &Client,
+  database: &str,
+  collection: &str,
+  name: &str,
+  hidden: Option<bool>,
+  expire_after_seconds: Option<i64>,
+  timeout: Duration,
+) -> Result<(), String> {
+  let command =
+    build_modify_index_command(collection, name, hidden, expire_after_seconds, timeout)?;
   let db = client.database(database);
   let work = async {
     db.run_command(command).await.map_err(describe_error)?;
@@ -1362,8 +1439,107 @@ pub enum ExtendedJson {
   Canonical,
 }
 
-/// 把符合条件的**全部**文档按排序写成文件，每行一个，与 `mongoexport` 的默认输出同一种
-/// 格式，`mongoimport` 直接读得回去。
+/// 流式 JSON 导出写出器：支持默认 NDJSON（每行一文档）与 `--jsonArray`（标准 JSON 数组）
+struct JsonStreamWriter<W: Write> {
+  writer: W,
+  format: ExtendedJson,
+  json_array: bool,
+  rows_written: u64,
+  bytes_written: u64,
+}
+
+impl<W: Write> JsonStreamWriter<W> {
+  fn new(writer: W, format: ExtendedJson, json_array: bool) -> Self {
+    Self { writer, format, json_array, rows_written: 0, bytes_written: 0 }
+  }
+
+  fn write_document(&mut self, document: Document) -> Result<(), QueryError> {
+    let write_failed =
+      |error: std::io::Error| QueryError::message(format!("{EXPORT_WRITE_FAILED}: {error}"));
+    let value = match self.format {
+      ExtendedJson::Relaxed => Bson::Document(document).into_relaxed_extjson(),
+      ExtendedJson::Canonical => Bson::Document(document).into_canonical_extjson(),
+    };
+    let payload = serde_json::to_vec(&value)
+      .map_err(|error| QueryError::message(format!("{EXPORT_WRITE_FAILED}: {error}")))?;
+    if self.json_array {
+      let prefix: &[u8] = if self.rows_written == 0 { b"[\n" } else { b",\n" };
+      self.writer.write_all(prefix).map_err(write_failed)?;
+      self.writer.write_all(&payload).map_err(write_failed)?;
+      self.bytes_written += (prefix.len() + payload.len()) as u64;
+    } else {
+      self.writer.write_all(&payload).map_err(write_failed)?;
+      self.writer.write_all(b"\n").map_err(write_failed)?;
+      self.bytes_written += (payload.len() + 1) as u64;
+    }
+    self.rows_written += 1;
+    Ok(())
+  }
+
+  fn finish(mut self) -> Result<(u64, u64), QueryError> {
+    let write_failed =
+      |error: std::io::Error| QueryError::message(format!("{EXPORT_WRITE_FAILED}: {error}"));
+    if self.json_array {
+      let suffix: &[u8] = if self.rows_written == 0 { b"[]\n" } else { b"\n]\n" };
+      self.writer.write_all(suffix).map_err(write_failed)?;
+      self.bytes_written += suffix.len() as u64;
+    }
+    self.writer.flush().map_err(write_failed)?;
+    Ok((self.rows_written, self.bytes_written))
+  }
+}
+
+async fn write_cursor_to_file(
+  mut cursor: mongodb::Cursor<Document>,
+  format: ExtendedJson,
+  json_array: bool,
+  path: &Path,
+  progress: &mut (dyn FnMut(ExportProgress) + Send),
+  cancelled: &mut (dyn FnMut() -> bool + Send),
+) -> Result<ExportSummary, QueryError> {
+  let part_path = part_path_for(path);
+  let mut guard = PartFile { path: part_path.clone(), armed: true };
+  let file = std::fs::File::create(&part_path).map_err(|error| {
+    QueryError::message(format!("{FILE_CREATE_FAILED}: {} · {error}", part_path.display()))
+  })?;
+  let mut stream_writer = JsonStreamWriter::new(BufWriter::new(file), format, json_array);
+  let mut last_report = std::time::Instant::now();
+  while let Some(document) =
+    cursor.try_next().await.map_err(|error| QueryError::message(describe_error(error)))?
+  {
+    if cancelled() {
+      return Err(QueryError::with_code(EXPORT_CANCELLED_CODE, EXPORT_CANCELLED));
+    }
+    stream_writer.write_document(document)?;
+    if last_report.elapsed() >= PROGRESS_INTERVAL {
+      last_report = std::time::Instant::now();
+      progress(ExportProgress {
+        rows_written: stream_writer.rows_written,
+        bytes_written: stream_writer.bytes_written,
+      });
+    }
+  }
+  let (rows_written, bytes_written) = stream_writer.finish()?;
+  std::fs::rename(&part_path, path).map_err(|error| {
+    QueryError::message(format!("{FILE_RENAME_FAILED}: {} · {error}", path.display()))
+  })?;
+  guard.armed = false;
+
+  progress(ExportProgress { rows_written, bytes_written });
+  Ok(ExportSummary { rows_written, bytes_written, path: path.to_string_lossy().to_string() })
+}
+
+fn ensure_export_parent_exists(path: &Path) -> Result<(), QueryError> {
+  if let Some(parent) = path.parent() {
+    if !parent.as_os_str().is_empty() && !parent.exists() {
+      return Err(QueryError::message(format!("{DIRECTORY_MISSING}: {}", parent.display())));
+    }
+  }
+  Ok(())
+}
+
+/// 把符合条件的**全部**文档按排序写成文件；`json_array = false` 时每行一个文档（`mongoexport` 默认），
+/// `json_array = true` 时流式写出标准 JSON 数组（`mongoexport --jsonArray`）。
 ///
 /// 不设时限：导出一个大集合要多久是未知的，停下来靠取消。和 SQL 的导出一样先写
 /// `.part` 再改名，中途失败或取消时那半份文件被删掉
@@ -1375,67 +1551,50 @@ pub async fn export_to_file(
   filter: Document,
   sort: Document,
   format: ExtendedJson,
+  json_array: bool,
   path: &Path,
   progress: &mut (dyn FnMut(ExportProgress) + Send),
   cancelled: &mut (dyn FnMut() -> bool + Send),
 ) -> Result<ExportSummary, QueryError> {
-  if let Some(parent) = path.parent() {
-    if !parent.as_os_str().is_empty() && !parent.exists() {
-      return Err(QueryError::message(format!("{DIRECTORY_MISSING}: {}", parent.display())));
-    }
-  }
+  ensure_export_parent_exists(path)?;
   let collection = client.database(database).collection::<Document>(collection);
   let mut action = collection.find(filter);
   if !sort.is_empty() {
     action = action.sort(sort);
   }
-  let mut cursor = action.await.map_err(|error| QueryError::message(describe_error(error)))?;
-
-  let part_path = part_path_for(path);
-  let mut guard = PartFile { path: part_path.clone(), armed: true };
-  let file = std::fs::File::create(&part_path).map_err(|error| {
-    QueryError::message(format!("{FILE_CREATE_FAILED}: {} · {error}", part_path.display()))
-  })?;
-  let mut writer = BufWriter::new(file);
-  let write_failed =
-    |error: std::io::Error| QueryError::message(format!("{EXPORT_WRITE_FAILED}: {error}"));
-
-  let mut rows_written = 0u64;
-  let mut bytes_written = 0u64;
-  let mut last_report = std::time::Instant::now();
-  while let Some(document) =
-    cursor.try_next().await.map_err(|error| QueryError::message(describe_error(error)))?
-  {
-    if cancelled() {
-      return Err(QueryError::with_code(EXPORT_CANCELLED_CODE, EXPORT_CANCELLED));
-    }
-    let value = match format {
-      ExtendedJson::Relaxed => Bson::Document(document).into_relaxed_extjson(),
-      ExtendedJson::Canonical => Bson::Document(document).into_canonical_extjson(),
-    };
-    let mut line = serde_json::to_vec(&value)
-      .map_err(|error| QueryError::message(format!("{EXPORT_WRITE_FAILED}: {error}")))?;
-    line.push(b'\n');
-    writer.write_all(&line).map_err(write_failed)?;
-    rows_written += 1;
-    bytes_written += line.len() as u64;
-    if last_report.elapsed() >= PROGRESS_INTERVAL {
-      last_report = std::time::Instant::now();
-      progress(ExportProgress { rows_written, bytes_written });
-    }
-  }
-  writer.flush().map_err(write_failed)?;
-  drop(writer);
-  std::fs::rename(&part_path, path).map_err(|error| {
-    QueryError::message(format!("{FILE_RENAME_FAILED}: {} · {error}", path.display()))
-  })?;
-  guard.armed = false;
-
-  progress(ExportProgress { rows_written, bytes_written });
-  Ok(ExportSummary { rows_written, bytes_written, path: path.to_string_lossy().to_string() })
+  let cursor = action.await.map_err(|error| QueryError::message(describe_error(error)))?;
+  write_cursor_to_file(cursor, format, json_array, path, progress, cancelled).await
 }
 
-/// 文件以 `[` 开头：那是 `mongoexport --jsonArray` 的输出，这里只读每行一个文档的那种
+/// 把只读聚合管道的**全部**结果流式写成文件（支持 NDJSON 与 `--jsonArray`）。
+/// 入口二次核验管道不含写阶段或服务端 JS 操作符
+#[allow(clippy::too_many_arguments)]
+pub async fn export_aggregate_to_file(
+  client: &Client,
+  database: &str,
+  collection: &str,
+  pipeline: Vec<Document>,
+  format: ExtendedJson,
+  json_array: bool,
+  path: &Path,
+  progress: &mut (dyn FnMut(ExportProgress) + Send),
+  cancelled: &mut (dyn FnMut() -> bool + Send),
+) -> Result<ExportSummary, QueryError> {
+  ensure_export_parent_exists(path)?;
+  for stage in &pipeline {
+    if let Some(disallowed) = find_disallowed_pipeline_operator(&Bson::Document(stage.clone())) {
+      return Err(QueryError::message(format!("{MONGO_PIPELINE_WRITES}: {disallowed}")));
+    }
+  }
+  let collection = client.database(database).collection::<Document>(collection);
+  let cursor = collection
+    .aggregate(pipeline)
+    .await
+    .map_err(|error| QueryError::message(describe_error(error)))?;
+  write_cursor_to_file(cursor, format, json_array, path, progress, cancelled).await
+}
+
+/// 兼容保留码（`EG4` 起已支持流式导入 `--jsonArray` JSON 数组）
 pub const MONGO_IMPORT_JSON_ARRAY: &str = "DATAOMNI_MONGO_IMPORT_JSON_ARRAY";
 /// 这一行读不成一个文档。数据是解析器的原话
 pub const MONGO_IMPORT_LINE_INVALID: &str = "DATAOMNI_MONGO_IMPORT_LINE_INVALID";
@@ -1444,8 +1603,259 @@ pub const MONGO_IMPORT_LINE_INVALID: &str = "DATAOMNI_MONGO_IMPORT_LINE_INVALID"
 /// 字节数按文件里的文字算，与 BSON 的大小差不多，留一半的余量
 const IMPORT_BATCH_DOCUMENTS: usize = 1000;
 const IMPORT_BATCH_BYTES: usize = 8 * 1024 * 1024;
+/// 流式切分 JSON 数组时单文档文本硬上限（留足 16 MB BSON 余量并阻断畸形超大文件 OOM）
+const MAX_IMPORT_DOCUMENT_BYTES: usize = 20 * 1024 * 1024;
 /// 出错的行带回去多少个字符给人看。一行可以是一个 16 MB 的文档
 const IMPORT_ERROR_PREVIEW_CHARS: usize = 200;
+
+/// 流式读取导入文件：自动识别 NDJSON（每行一文档）与 `--jsonArray`（顶层 JSON 数组），
+/// 逐条产出 `(1-based 起始行号, 原始 JSON 文本)`，绝不把整个文件一次性读入内存
+struct ImportSource<R: std::io::BufRead> {
+  reader: R,
+  mode: ImportSourceMode,
+  line: u64,
+}
+
+enum ImportSourceMode {
+  Ndjson { line_buf: String },
+  JsonArray { started: bool, done: bool },
+}
+
+impl<R: std::io::BufRead> ImportSource<R> {
+  fn open(mut reader: R) -> Result<Self, QueryError> {
+    // 跳过可选 UTF-8 BOM
+    let buf = reader
+      .fill_buf()
+      .map_err(|error| QueryError::message(format!("{FILE_READ_FAILED}: {error}")))?;
+    if buf.starts_with(&[0xEF, 0xBB, 0xBF]) {
+      reader.consume(3);
+    }
+    let mut line = 1u64;
+    let is_array = loop {
+      let buf = reader
+        .fill_buf()
+        .map_err(|error| QueryError::message(format!("{FILE_READ_FAILED}: {error}")))?;
+      if buf.is_empty() {
+        break false;
+      }
+      let mut consumed = 0usize;
+      let mut found = None;
+      for &byte in buf {
+        if byte.is_ascii_whitespace() {
+          if byte == b'\n' {
+            line += 1;
+          }
+          consumed += 1;
+        } else {
+          found = Some(byte);
+          break;
+        }
+      }
+      reader.consume(consumed);
+      if let Some(byte) = found {
+        if byte == b'[' {
+          reader.consume(1);
+          break true;
+        }
+        break false;
+      }
+    };
+
+    let mode = if is_array {
+      ImportSourceMode::JsonArray { started: false, done: false }
+    } else {
+      ImportSourceMode::Ndjson { line_buf: String::new() }
+    };
+    Ok(Self { reader, mode, line })
+  }
+
+  fn next_byte(&mut self) -> Result<Option<u8>, QueryError> {
+    let buf = self
+      .reader
+      .fill_buf()
+      .map_err(|error| QueryError::message(format!("{FILE_READ_FAILED}: {error}")))?;
+    if buf.is_empty() {
+      return Ok(None);
+    }
+    let byte = buf[0];
+    self.reader.consume(1);
+    if byte == b'\n' {
+      self.line += 1;
+    }
+    Ok(Some(byte))
+  }
+
+  fn peek_byte(&mut self) -> Result<Option<u8>, QueryError> {
+    let buf = self
+      .reader
+      .fill_buf()
+      .map_err(|error| QueryError::message(format!("{FILE_READ_FAILED}: {error}")))?;
+    Ok(buf.first().copied())
+  }
+
+  fn skip_ws(&mut self) -> Result<(), QueryError> {
+    loop {
+      let buf = self
+        .reader
+        .fill_buf()
+        .map_err(|error| QueryError::message(format!("{FILE_READ_FAILED}: {error}")))?;
+      if buf.is_empty() {
+        return Ok(());
+      }
+      let mut consumed = 0usize;
+      for &byte in buf {
+        if byte.is_ascii_whitespace() {
+          if byte == b'\n' {
+            self.line += 1;
+          }
+          consumed += 1;
+        } else {
+          break;
+        }
+      }
+      if consumed == 0 {
+        return Ok(());
+      }
+      self.reader.consume(consumed);
+    }
+  }
+
+  fn next_entry(&mut self) -> Result<Option<(u64, String)>, QueryError> {
+    match &mut self.mode {
+      ImportSourceMode::Ndjson { line_buf } => loop {
+        line_buf.clear();
+        let start_line = self.line;
+        let read = self
+          .reader
+          .read_line(line_buf)
+          .map_err(|error| QueryError::message(format!("{FILE_READ_FAILED}: {error}")))?;
+        if read == 0 {
+          return Ok(None);
+        }
+        self.line += 1;
+        let trimmed = line_buf.trim();
+        if trimmed.is_empty() {
+          continue;
+        }
+        return Ok(Some((start_line, trimmed.to_string())));
+      },
+      ImportSourceMode::JsonArray { .. } => self.next_array_entry(),
+    }
+  }
+
+  fn next_array_entry(&mut self) -> Result<Option<(u64, String)>, QueryError> {
+    let (started, done) = match self.mode {
+      ImportSourceMode::JsonArray { started, done } => (started, done),
+      ImportSourceMode::Ndjson { .. } => return Ok(None),
+    };
+    if done {
+      return Ok(None);
+    }
+    self.skip_ws()?;
+    if started {
+      match self.next_byte()? {
+        Some(b',') => self.skip_ws()?,
+        Some(b']') => {
+          self.mode = ImportSourceMode::JsonArray { started: true, done: true };
+          return Ok(None);
+        }
+        Some(other) => {
+          return Err(QueryError::message(format!(
+            "{MONGO_IMPORT_LINE_INVALID}: expected ',' or ']' in JSON array, found '{}'",
+            other as char
+          )));
+        }
+        None => {
+          return Err(QueryError::message(format!(
+            "{MONGO_IMPORT_LINE_INVALID}: unexpected EOF before closing ']'"
+          )));
+        }
+      }
+    } else if self.peek_byte()? == Some(b']') {
+      let _ = self.next_byte()?;
+      self.mode = ImportSourceMode::JsonArray { started: true, done: true };
+      return Ok(None);
+    }
+
+    let start_line = self.line;
+    let Some(first) = self.next_byte()? else {
+      return Err(QueryError::message(format!(
+        "{MONGO_IMPORT_LINE_INVALID}: unexpected EOF in JSON array"
+      )));
+    };
+    let mut raw = Vec::with_capacity(256);
+    raw.push(first);
+    let push_byte = |raw: &mut Vec<u8>, byte: u8| -> Result<(), QueryError> {
+      if raw.len() >= MAX_IMPORT_DOCUMENT_BYTES {
+        return Err(QueryError::message(format!(
+          "{MONGO_IMPORT_LINE_INVALID}: document exceeds {MAX_IMPORT_DOCUMENT_BYTES} byte limit"
+        )));
+      }
+      raw.push(byte);
+      Ok(())
+    };
+
+    if first == b'{' || first == b'[' {
+      let mut depth = 1usize;
+      let mut in_string = false;
+      let mut escaped = false;
+      while depth > 0 {
+        let Some(byte) = self.next_byte()? else {
+          return Err(QueryError::message(format!(
+            "{MONGO_IMPORT_LINE_INVALID}: unexpected EOF inside JSON element"
+          )));
+        };
+        push_byte(&mut raw, byte)?;
+        if in_string {
+          if escaped {
+            escaped = false;
+          } else if byte == b'\\' {
+            escaped = true;
+          } else if byte == b'"' {
+            in_string = false;
+          }
+        } else {
+          match byte {
+            b'"' => in_string = true,
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => depth -= 1,
+            _ => {}
+          }
+        }
+      }
+    } else if first == b'"' {
+      let mut escaped = false;
+      loop {
+        let Some(byte) = self.next_byte()? else {
+          return Err(QueryError::message(format!(
+            "{MONGO_IMPORT_LINE_INVALID}: unexpected EOF inside JSON string"
+          )));
+        };
+        push_byte(&mut raw, byte)?;
+        if escaped {
+          escaped = false;
+        } else if byte == b'\\' {
+          escaped = true;
+        } else if byte == b'"' {
+          break;
+        }
+      }
+    } else {
+      while let Some(byte) = self.peek_byte()? {
+        if byte == b',' || byte == b']' || byte.is_ascii_whitespace() {
+          break;
+        }
+        let Some(consumed) = self.next_byte()? else { break };
+        push_byte(&mut raw, consumed)?;
+      }
+    }
+
+    self.mode = ImportSourceMode::JsonArray { started: true, done: false };
+    let text = String::from_utf8(raw)
+      .map_err(|error| QueryError::message(format!("{MONGO_IMPORT_LINE_INVALID}: {error}")))?;
+    Ok(Some((start_line, text)))
+  }
+}
 
 /// `_id` 已经在库里的文档怎么办，即 mongoimport 的 `--mode`
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
@@ -1526,35 +1936,18 @@ pub async fn import_from_file(
   let file = std::fs::File::open(path).map_err(|error| {
     QueryError::message(format!("{FILE_OPEN_FAILED}: {} · {error}", path.display()))
   })?;
-  let mut reader = BufReader::new(file);
+  let mut source = ImportSource::open(BufReader::new(file))?;
   let database = client.database(database);
 
   let mut tally = ImportTally::default();
   let mut batch: Vec<PendingDocument> = Vec::new();
   let mut batch_bytes = 0usize;
-  let mut buffer = String::new();
-  let mut line = 0u64;
   let mut was_cancelled = false;
   let mut last_report = std::time::Instant::now();
-  loop {
-    buffer.clear();
-    let read = reader
-      .read_line(&mut buffer)
-      .map_err(|error| QueryError::message(format!("{FILE_READ_FAILED}: {error}")))?;
-    if read == 0 {
-      break;
-    }
-    line += 1;
-    let text = buffer.trim();
-    if text.is_empty() {
-      continue;
-    }
-    if tally.rows_read == 0 && text.starts_with('[') {
-      return Err(QueryError::message(MONGO_IMPORT_JSON_ARRAY));
-    }
+  while let Some((line, text)) = source.next_entry()? {
     tally.rows_read += 1;
     let preview: String = text.chars().take(IMPORT_ERROR_PREVIEW_CHARS).collect();
-    match parse_import_line(text) {
+    match parse_import_line(&text) {
       Ok(document) => {
         batch_bytes += text.len();
         batch.push(PendingDocument { line, document, preview });
@@ -1931,5 +2324,128 @@ mod tests {
     let arr = items.array_len.as_ref().expect("array_len");
     assert_eq!((arr.min, arr.max), (0, 4));
     assert!(paths.iter().any(|p| p.path == "items[].price"));
+  }
+
+  #[test]
+  fn parse_pipeline_rejects_nested_writes_and_server_js() {
+    let parse = |text: &str| parse_pipeline(mongo_shell::parse_value(text).expect("value"));
+    assert_eq!(
+      parse("[{ $lookup: { from: 'b', pipeline: [{ $out: 'x' }], as: 'joined' } }]"),
+      Err(format!("{MONGO_PIPELINE_WRITES}: $out"))
+    );
+    assert_eq!(
+      parse("[{ $match: { $where: 'this.a > 1' } }]"),
+      Err(format!("{MONGO_PIPELINE_WRITES}: $where"))
+    );
+    assert_eq!(
+      parse("[{ $addFields: { x: { $function: { body: 'function(){return 1}', args: [], lang: 'js' } } } }]"),
+      Err(format!("{MONGO_PIPELINE_WRITES}: $function"))
+    );
+    assert_eq!(
+      parse("[{ $group: { _id: null, avg: { $accumulator: { init: 'function(){}' } } } }]"),
+      Err(format!("{MONGO_PIPELINE_WRITES}: $accumulator"))
+    );
+  }
+
+  #[test]
+  fn import_source_streams_ndjson_and_json_array_with_line_numbers_and_escapes() {
+    use std::io::Cursor;
+
+    // 1) NDJSON with blank lines & UTF-8 BOM
+    let ndjson = "\u{feff}\n{\"a\": 1}\n\n{\"b\": \"hello\"}\n";
+    let mut src = ImportSource::open(Cursor::new(ndjson.as_bytes())).expect("open ndjson");
+    let mut entries = Vec::new();
+    while let Some(item) = src.next_entry().expect("entry") {
+      entries.push(item);
+    }
+    assert_eq!(entries, vec![(2, "{\"a\": 1}".to_string()), (4, "{\"b\": \"hello\"}".to_string())]);
+
+    // 2) Multi-line pretty-printed --jsonArray with nested braces/brackets inside strings & escaped quotes
+    let array_input = "\u{feff}[\n  {\n    \"msg\": \"a { [ ] } \\\" \\\\ b\",\n    \"arr\": [1, 2]\n  },\n  123,\n  {\"ok\": true}\n]\n";
+    let mut src = ImportSource::open(Cursor::new(array_input.as_bytes())).expect("open array");
+    let mut entries = Vec::new();
+    while let Some(item) = src.next_entry().expect("array entry") {
+      entries.push(item);
+    }
+    assert_eq!(entries.len(), 3);
+    assert_eq!(entries[0].0, 2);
+    assert_eq!(entries[1], (6, "123".to_string()));
+    assert_eq!(entries[2], (7, "{\"ok\": true}".to_string()));
+    let parsed0 = parse_import_line(&entries[0].1).expect("parse doc 0");
+    assert_eq!(parsed0.get_str("msg").expect("msg"), "a { [ ] } \" \\ b");
+    assert!(parse_import_line(&entries[1].1).is_err());
+
+    // 3) Empty JSON array []
+    let mut empty = ImportSource::open(Cursor::new(b"  [ \n ] ")).expect("empty array");
+    assert_eq!(empty.next_entry().expect("none"), None);
+
+    // 4) Unclosed array returns structured error
+    let mut bad = ImportSource::open(Cursor::new(b"[{\"a\": 1}")).expect("unclosed");
+    assert!(bad.next_entry().expect("first").is_some());
+    let err = bad.next_entry().expect_err("must fail on EOF");
+    assert!(err.message.starts_with(MONGO_IMPORT_LINE_INVALID), "{err}");
+  }
+
+  #[test]
+  fn json_stream_writer_formats_ndjson_and_json_array_roundtrip() {
+    use std::io::Cursor;
+
+    let docs =
+      vec![doc! { "_id": 1i64, "label": "alpha" }, doc! { "_id": 2i64, "nested": { "k": "v" } }];
+
+    // --jsonArray canonical roundtrip back through ImportSource
+    let mut out = Vec::new();
+    let mut writer = JsonStreamWriter::new(&mut out, ExtendedJson::Canonical, true);
+    for d in &docs {
+      writer.write_document(d.clone()).expect("write");
+    }
+    let (rows, bytes) = writer.finish().expect("finish");
+    assert_eq!(rows, 2);
+    assert_eq!(bytes, out.len() as u64);
+    let text = String::from_utf8(out).expect("utf8");
+    assert!(text.starts_with("[\n") && text.ends_with("\n]\n"), "{text}");
+    let mut reader = ImportSource::open(Cursor::new(text.as_bytes())).expect("open roundtrip");
+    let mut roundtripped = Vec::new();
+    while let Some((_, raw)) = reader.next_entry().expect("read") {
+      roundtripped.push(parse_import_line(&raw).expect("parse"));
+    }
+    assert_eq!(roundtripped, docs);
+
+    // Empty JSON array writes []\n
+    let mut empty_out = Vec::new();
+    let writer = JsonStreamWriter::new(&mut empty_out, ExtendedJson::Relaxed, true);
+    let (rows, bytes) = writer.finish().expect("finish empty");
+    assert_eq!((rows, bytes), (0, 3));
+    assert_eq!(empty_out, b"[]\n");
+  }
+
+  #[test]
+  fn modify_index_command_validates_id_ttl_and_hidden_options() {
+    let t = Duration::from_secs(5);
+    assert!(build_modify_index_command("orders", "_id_", Some(true), None, t)
+      .expect_err("must reject _id_")
+      .starts_with(MONGO_INDEX_MODIFY_INVALID));
+    assert!(build_modify_index_command("orders", "  ", Some(true), None, t)
+      .expect_err("must reject blank")
+      .starts_with(MONGO_INDEX_MODIFY_INVALID));
+    assert!(build_modify_index_command("orders", "createdAt_1", None, None, t)
+      .expect_err("must reject empty patch")
+      .starts_with(MONGO_INDEX_MODIFY_INVALID));
+    assert!(build_modify_index_command("orders", "createdAt_1", None, Some(-1), t)
+      .expect_err("must reject negative ttl")
+      .starts_with(MONGO_INDEX_MODIFY_INVALID));
+
+    let hide = build_modify_index_command("orders", "email_1", Some(true), None, t).expect("hide");
+    assert_eq!(hide.get_str("collMod"), Ok("orders"));
+    let idx = hide.get_document("index").expect("index doc");
+    assert_eq!(idx.get_str("name"), Ok("email_1"));
+    assert_eq!(idx.get_bool("hidden"), Ok(true));
+    assert!(!idx.contains_key("expireAfterSeconds"));
+
+    let ttl = build_modify_index_command("sessions", "exp_1", Some(false), Some(3600), t)
+      .expect("ttl + unhide");
+    let idx = ttl.get_document("index").expect("index doc");
+    assert_eq!(idx.get_bool("hidden"), Ok(false));
+    assert_eq!(idx.get_i64("expireAfterSeconds"), Ok(3600));
   }
 }

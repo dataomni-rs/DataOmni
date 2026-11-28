@@ -545,6 +545,82 @@ describe('buildTableDdl / Oracle', () => {
   });
 });
 
+describe('buildTableDdl / Dameng DM8', () => {
+  const amount = column({ name: 'AMOUNT', data_type: 'DECIMAL(10,2)', default_value: '0 ' });
+  const code = column({ name: 'CODE', data_type: 'VARCHAR(32)', is_nullable: false });
+
+  it('目录里的默认值去尾空白，字面 NULL 归一为无默认值', () => {
+    expect(columnDefaultSql(amount, 'dameng')).toBe('0');
+    expect(columnDefaultSql(column({ name: 'X', default_value: 'NULL' }), 'dameng')).toBeNull();
+    expect(columnDefaultSql(column({ name: 'Y', default_value: "'a' " }), 'dameng')).toBe("'a'");
+  });
+
+  it('没改的列不出现在语句里', () => {
+    const plan = buildTableDdl(request('dameng', [draftOf(amount, 'dameng'), draftOf(code, 'dameng')]));
+    expect(plan.statements).toEqual([]);
+  });
+
+  it('MODIFY 逐列成句且只写改动项，DEFAULT 写在可空性前面', () => {
+    const plan = buildTableDdl(request('dameng', [
+      { ...draftOf(amount, 'dameng'), dataType: 'DECIMAL(12,2)', defaultValue: null, nullable: false },
+      { ...draftOf(code, 'dameng'), nullable: true }
+    ]));
+    expect(plan.statements).toEqual([
+      'ALTER TABLE "orders" MODIFY "AMOUNT" DECIMAL(12,2) DEFAULT NULL NOT NULL',
+      'ALTER TABLE "orders" MODIFY "CODE" NULL'
+    ]);
+  });
+
+  it('达梦各子句独立成句：改列名 → 删列 → 改列 → 加列 → 改表名', () => {
+    const plan = buildTableDdl(request('dameng', [
+      { ...draftOf(code, 'dameng'), name: 'SKU', dataType: 'VARCHAR(64)' },
+      { ...draftOf(amount, 'dameng'), dropped: true },
+      {
+        origin: null, name: 'NOTE', dataType: 'VARCHAR(10)',
+        nullable: false, defaultValue: "'x'", dropped: false, primaryKey: false
+      }
+    ], { schema: 'SYSDBA', newTableName: 'ORDERS2' }));
+    expect(plan.statements).toEqual([
+      'ALTER TABLE "SYSDBA"."orders" RENAME COLUMN "CODE" TO "SKU"',
+      'ALTER TABLE "SYSDBA"."orders" DROP COLUMN "AMOUNT"',
+      'ALTER TABLE "SYSDBA"."orders" MODIFY "SKU" VARCHAR(64)',
+      'ALTER TABLE "SYSDBA"."orders" ADD COLUMN "NOTE" VARCHAR(10) DEFAULT \'x\' NOT NULL',
+      'ALTER TABLE "SYSDBA"."orders" RENAME TO "ORDERS2"'
+    ]);
+    expect(plan.impacts).toEqual([{ kind: 'drop-column', column: 'AMOUNT' }]);
+  });
+
+  it('自增与虚拟列只能改名，其余改动点名拒绝', () => {
+    const id = column({ name: 'ID', data_type: 'BIGINT', is_nullable: false, is_generated: true });
+    const plan = buildTableDdl(request('dameng', [
+      { ...draftOf(id, 'dameng'), name: 'KEY', dataType: 'DECIMAL(18,0)' }
+    ]));
+    expect(plan.statements).toEqual(['ALTER TABLE "orders" RENAME COLUMN "ID" TO "KEY"']);
+    expect(plan.refusals).toEqual([
+      { column: 'KEY', action: 'change-type', reason: 'ddl.refuse.oracleGeneratedColumn' }
+    ]);
+  });
+
+  it('建表语句采用 DEFAULT 在 NOT NULL 之前的达梦语法', () => {
+    const plan = buildCreateTable({
+      schema: 'SYSDBA',
+      table: 'ORDERS',
+      dialect: 'dameng',
+      columns: [
+        { origin: null, name: 'ID', dataType: 'BIGINT IDENTITY(1,1)', nullable: false, defaultValue: null, dropped: false, primaryKey: true },
+        { origin: null, name: 'STATUS', dataType: 'VARCHAR(16)', nullable: false, defaultValue: "'NEW'", dropped: false, primaryKey: false }
+      ]
+    });
+    expect(plan.statements).toEqual([
+      'CREATE TABLE "SYSDBA"."ORDERS" (\n'
+      + '  "ID" BIGINT IDENTITY(1,1) NOT NULL,\n'
+      + '  "STATUS" VARCHAR(16) DEFAULT \'NEW\' NOT NULL,\n'
+      + '  PRIMARY KEY ("ID")\n'
+      + ')'
+    ]);
+  });
+});
+
 describe('incompleteDraftColumns', () => {
   it('点名缺名字或缺类型的列；没名字的那一行用类型指代，总得说得出是哪一行', () => {
     expect(incompleteDraftColumns([

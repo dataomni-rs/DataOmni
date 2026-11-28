@@ -3,6 +3,8 @@ import { DatabaseType, type ConnectionConfig } from '../contracts/connection';
 /** 与后端 `ES_AUTH_OPTION` / `ES_API_KEY` 一致：`options` 里这一项为 `apiKey` 就拿 API Key 登录 */
 export const ES_AUTH_OPTION = 'auth';
 export const ES_API_KEY = 'apiKey';
+/** 与后端 `ES_SEED_NODES_OPTION` 一致：备用 seed 节点地址列表（逗号、分号或换行分隔） */
+export const ES_SEED_NODES_OPTION = 'seedNodes';
 
 type AuthFields = Pick<ConnectionConfig, 'db_type' | 'options'>;
 type AuthToggled = Partial<Pick<ConnectionConfig, 'options' | 'username' | 'password'>>;
@@ -24,4 +26,14 @@ export function withEsApiKey(config: AuthToggled, enabled: boolean): AuthToggled
     username: enabled ? '' : config.username,
     password: ''
   };
+}
+
+export function withEsSeedNodes(
+  options: Record<string, string> | undefined,
+  nodes: string
+): Record<string, string> {
+  const rest = Object.fromEntries(
+    Object.entries(options ?? {}).filter(([name]) => name !== ES_SEED_NODES_OPTION)
+  );
+  return nodes.trim() === '' ? rest : { ...rest, [ES_SEED_NODES_OPTION]: nodes };
 }

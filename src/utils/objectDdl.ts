@@ -95,7 +95,7 @@ export interface IndexRequest {
  */
 export function createIndexSql(request: IndexRequest, dialect: SqlIdentifierDialect): string {
   const table = qualified({ schema: request.schema, name: request.table }, dialect);
-  const name = dialect === 'oracle'
+  const name = dialect === 'oracle' || dialect === 'dameng'
     ? qualified({ schema: request.schema, name: request.name }, dialect)
     : quoteQualifiedSqlIdentifier([request.name], dialect);
   const columns = request.columns
@@ -131,7 +131,7 @@ export function suggestIndexName(
   dialect: SqlIdentifierDialect
 ): string {
   const joined = [unique ? 'uq' : 'idx', table, ...columns].join('_');
-  const cased = dialect === 'oracle' ? joined.toUpperCase() : joined.toLowerCase();
+  const cased = dialect === 'oracle' || dialect === 'dameng' ? joined.toUpperCase() : joined.toLowerCase();
   const encoder = new TextEncoder();
   let name = '';
   for (const character of cased) {

@@ -12,10 +12,14 @@ pub const MONGO_X509: &str = "MONGODB-X509";
 pub const ES_AUTH_OPTION: &str = "auth";
 /// 拿 API Key 登录：口令那一格存的是 key，用户名不用
 pub const ES_API_KEY: &str = "apiKey";
+/// Elasticsearch / OpenSearch 备用 seed 节点列表（逗号、分号或换行分隔，支持 `host:port`、`[ipv6]:port` 或裸 `host`）
+pub const ES_SEED_NODES_OPTION: &str = "seedNodes";
 /// `options` 里的键：Oracle 怎么找实例。只认 [`ORACLE_SID`]，不设就是服务名（Easy Connect）
 pub const ORACLE_CONNECT_BY_OPTION: &str = "connectBy";
 /// 按 SID 连：`database` 那一格填的是 SID
 pub const ORACLE_SID: &str = "sid";
+/// Oracle 单连接 Wallet 目录路径（TCPS TLS，内联写入连接描述符 `MY_WALLET_DIRECTORY`，绝不改全局 `TNS_ADMIN`）
+pub const ORACLE_WALLET_DIR_OPTION: &str = "walletDir";
 
 /// `options` 里的键：Redis 怎么部署。认 [`REDIS_SENTINEL`] 与 [`REDIS_CLUSTER`]，不设就是单机
 pub const REDIS_MODE_OPTION: &str = "redisMode";
@@ -468,10 +472,26 @@ impl ConnectionProfile {
       && self.options.get(ES_AUTH_OPTION).is_some_and(|value| value == ES_API_KEY)
   }
 
+  /// Elasticsearch / OpenSearch 备用 seed 节点原始字符串（未填返回 None）
+  pub fn es_seed_nodes(&self) -> Option<&str> {
+    if self.db_type != DatabaseType::Elasticsearch {
+      return None;
+    }
+    self.options.get(ES_SEED_NODES_OPTION).map(String::as_str).filter(|s| !s.trim().is_empty())
+  }
+
   /// Oracle 按 SID 连，不按服务名。老库（11g 及以前）与一些只登记了 SID 的监听只认这种
   pub fn oracle_sid(&self) -> bool {
     self.db_type == DatabaseType::Oracle
       && self.options.get(ORACLE_CONNECT_BY_OPTION).is_some_and(|value| value == ORACLE_SID)
+  }
+
+  /// Oracle 单连接 Wallet 目录路径（未填返回 None）
+  pub fn oracle_wallet_dir(&self) -> Option<&str> {
+    if self.db_type != DatabaseType::Oracle {
+      return None;
+    }
+    self.options.get(ORACLE_WALLET_DIR_OPTION).map(|value| value.trim()).filter(|v| !v.is_empty())
   }
 
   /// 达梦 DM8 ODBC 驱动名称或绝对路径（BYO 官方 libdodbc.so / dodbc.dll），未填则返回 None

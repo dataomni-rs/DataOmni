@@ -49,7 +49,7 @@ export interface SqlExportTaskPayload {
   options: ExportOptions;
 }
 
-/** MongoDB 集合按条件导出：每行一个文档，与 mongoexport 的输出同一种格式 */
+/** MongoDB 集合按条件或只读聚合管道导出：支持每行一文档（NDJSON）与 JSON 数组（--jsonArray） */
 export interface MongoExportTaskPayload {
   mongo: {
     connectionString: string;
@@ -57,7 +57,9 @@ export interface MongoExportTaskPayload {
     collection: string;
     filter: string;
     sort: string;
+    pipeline?: string;
     format: 'relaxed' | 'canonical';
+    jsonArray?: boolean;
   };
   path: string;
 }

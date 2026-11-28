@@ -48,8 +48,14 @@ import {
 } from '../utils/sshTunnel';
 import { connectionNameFromFile, databaseFileExtensions, isFileDatabase } from '../utils/databaseFiles';
 import { isMongoSrv, isMongoX509, withMongoSrv, withMongoX509 } from '../utils/mongoConnection';
-import { isEsApiKey, withEsApiKey } from '../utils/esConnection';
-import { ORACLE_DEFAULT_SERVICE, isOracleSid, withOracleSid } from '../utils/oracleConnection';
+import { ES_SEED_NODES_OPTION, isEsApiKey, withEsApiKey, withEsSeedNodes } from '../utils/esConnection';
+import {
+  ORACLE_DEFAULT_SERVICE,
+  ORACLE_WALLET_DIR_OPTION,
+  isOracleSid,
+  withOracleSid,
+  withOracleWalletDir
+} from '../utils/oracleConnection';
 import { isNeo4jRouting, withNeo4jRouting } from '../utils/neo4jConnection';
 import {
   REDIS_SENTINEL_MASTER_OPTION,
@@ -933,23 +939,46 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
                 )}
 
                 {formData.db_type === DatabaseType.Elasticsearch && (
-                  <div>
-                    <label htmlFor="es-auth" className="block text-sm font-medium text-fg mb-1">
-                      {t('form.mongoAuth')}
-                    </label>
-                    <select
-                      id="es-auth"
-                      value={esApiKey ? 'apiKey' : 'password'}
-                      onChange={(event) => {
-                        const enabled = event.target.value === 'apiKey';
-                        setFormData((previous) => ({ ...previous, ...withEsApiKey(previous, enabled) }));
-                      }}
-                      className="w-full px-3 py-2 border border-line-strong rounded-control focus:outline-none focus:ring-2 focus:ring-accent"
-                    >
-                      <option value="password">{t('form.mongoAuth.password')}</option>
-                      <option value="apiKey">API Key</option>
-                    </select>
-                    {esApiKey && <p className="text-xs text-fg-muted mt-1">{t('form.esApiKeyHint')}</p>}
+                  <div className="space-y-3">
+                    <div>
+                      <label htmlFor="es-auth" className="block text-sm font-medium text-fg mb-1">
+                        {t('form.mongoAuth')}
+                      </label>
+                      <select
+                        id="es-auth"
+                        value={esApiKey ? 'apiKey' : 'password'}
+                        onChange={(event) => {
+                          const enabled = event.target.value === 'apiKey';
+                          setFormData((previous) => ({ ...previous, ...withEsApiKey(previous, enabled) }));
+                        }}
+                        className="w-full px-3 py-2 border border-line-strong rounded-control focus:outline-none focus:ring-2 focus:ring-accent"
+                      >
+                        <option value="password">{t('form.mongoAuth.password')}</option>
+                        <option value="apiKey">API Key</option>
+                      </select>
+                      {esApiKey && <p className="text-xs text-fg-muted mt-1">{t('form.esApiKeyHint')}</p>}
+                    </div>
+                    <div>
+                      <label htmlFor="es-seed-nodes" className="block text-sm font-medium text-fg mb-1">
+                        {t('form.esSeedNodes')}
+                      </label>
+                      <input
+                        id="es-seed-nodes"
+                        type="text"
+                        value={formData.options?.[ES_SEED_NODES_OPTION] ?? ''}
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          setFormData((previous) => ({
+                            ...previous,
+                            options: withEsSeedNodes(previous.options, value)
+                          }));
+                        }}
+                        placeholder={t('form.esSeedNodesPlaceholder')}
+                        className="w-full px-3 py-2 border border-line-strong rounded-control focus:outline-none focus:ring-2 focus:ring-accent"
+                        {...PLAIN_TEXT_INPUT}
+                      />
+                      <p className="text-xs text-fg-muted mt-1">{t('form.esSeedNodesHint')}</p>
+                    </div>
                   </div>
                 )}
 
@@ -1446,9 +1475,10 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
                   </div>
                 )}
                 {/* TLS 选项 - 仅对支持 TLS 的数据库显示 */}
-                {(formData.db_type === DatabaseType.MySQL || 
+                {(formData.db_type === DatabaseType.MySQL ||
                   formData.db_type === DatabaseType.PostgreSQL ||
                   formData.db_type === DatabaseType.SqlServer ||
+                  formData.db_type === DatabaseType.Oracle ||
                   formData.db_type === DatabaseType.MongoDB ||
                   formData.db_type === DatabaseType.Redis ||
                   formData.db_type === DatabaseType.Neo4j ||
@@ -1484,6 +1514,34 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
                         <p className="mt-1 text-xs text-warning">{t('form.tls.unverifiedHint')}</p>
                       )}
                     </div>
+
+                    {formData.db_type === DatabaseType.Oracle
+                      && (formData.tls_mode ?? (formData.ssl ? 'required' : 'disabled')) !== 'disabled' && (
+                      <div className="space-y-3 rounded-control border border-line bg-surface-sunken p-3">
+                        <p className="text-xs font-medium text-fg-muted">{t('form.oracleWalletTitle')}</p>
+                        <div>
+                          <label htmlFor="oracle-wallet-dir" className="block text-sm font-medium text-fg mb-1">
+                            {t('form.oracleWalletDir')}
+                          </label>
+                          <input
+                            id="oracle-wallet-dir"
+                            type="text"
+                            value={formData.options?.[ORACLE_WALLET_DIR_OPTION] ?? ''}
+                            onChange={(event) => {
+                              const value = event.target.value;
+                              setFormData((previous) => ({
+                                ...previous,
+                                options: withOracleWalletDir(previous.options, value)
+                              }));
+                            }}
+                            placeholder="/path/to/oracle/wallet"
+                            className="w-full px-3 py-2 border border-line-strong rounded-control focus:outline-none focus:ring-2 focus:ring-accent"
+                            {...PLAIN_TEXT_INPUT}
+                          />
+                          <p className="text-xs text-fg-muted mt-1">{t('form.oracleWalletDirHint')}</p>
+                        </div>
+                      </div>
+                    )}
 
                     {(formData.db_type === DatabaseType.MySQL
                       || formData.db_type === DatabaseType.PostgreSQL
@@ -1538,10 +1596,10 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
                             <p className="text-xs text-fg-muted mt-1">{t('form.mongoClientCertHint')}</p>
                           </div>
                         )}
-                        {/* tiberius 只能校验服务端证书，不带客户端证书登录；Redis、Neo4j、Elasticsearch、ClickHouse
-                            这一版同样只收 CA */}
+                        {/* tiberius 只能校验服务端证书，不带客户端证书登录；Neo4j、Elasticsearch、ClickHouse
+                            这一版同样只收 CA；Redis 已支持 mTLS 客户端证书与私钥 */}
                         {formData.db_type !== DatabaseType.SqlServer && formData.db_type !== DatabaseType.MongoDB
-                          && formData.db_type !== DatabaseType.Redis && formData.db_type !== DatabaseType.Neo4j
+                          && formData.db_type !== DatabaseType.Neo4j
                           && formData.db_type !== DatabaseType.Elasticsearch
                           && formData.db_type !== DatabaseType.ClickHouse && (
                         <>

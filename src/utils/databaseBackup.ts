@@ -19,8 +19,11 @@ export function backupSupported(connection: Pick<ConnectionProfile, 'db_type' | 
   if (connection.db_type === DatabaseType.PostgreSQL) {
     return serverPresetOf(connection) !== 'cockroachdb';
   }
+  const preset = serverPresetOf(connection);
   return connection.db_type === DatabaseType.MySQL
-    && serverPresetOf(connection) !== 'tidb'
+    && preset !== 'tidb'
+    && preset !== 'doris'
+    && preset !== 'starrocks'
     && !!connection.database?.trim();
 }
 
