@@ -558,8 +558,7 @@ export function MongoCollectionViewer({ database, collection, readOnly }: MongoC
           </button>
           <button
             onClick={() => setExporting(true)}
-            disabled={!connectionString || aggregating}
-            title={aggregating ? t('mongo.aggregate.exportFindOnly') : undefined}
+            disabled={!connectionString}
             className="flex items-center gap-1 rounded-control border border-line-strong px-3 py-1.5 text-sm text-fg transition-colors hover:bg-surface-hover disabled:opacity-50"
           >
             <Download size={14} />
@@ -929,7 +928,8 @@ export function MongoCollectionViewer({ database, collection, readOnly }: MongoC
           collection={collection}
           filter={applied.filter}
           sort={applied.sort}
-          total={total}
+          pipeline={aggregating ? (applied.pipeline ?? undefined) : undefined}
+          total={aggregating ? null : total}
           onClose={() => setExporting(false)}
         />
       )}

@@ -382,14 +382,20 @@ pub struct MongoExportRequest {
   export_id: String,
   database: String,
   collection: String,
+  #[serde(default)]
   filter: String,
+  #[serde(default)]
   sort: String,
+  #[serde(default)]
+  pipeline: Option<String>,
   format: ExtendedJson,
+  #[serde(default)]
+  json_array: bool,
   path: String,
 }
 
-/// 按条件与排序导出全部文档。取消与 SQL 的导出共用 `cancel_export`：同一张登记表、
-/// 同一个「已取消」的码，任务面板不用分两套
+/// 按条件与排序或只读聚合管道导出全部文档（支持 NDJSON 与 `--jsonArray`）。
+/// 取消与 SQL 的导出共用 `cancel_export`：同一张登记表、同一个「已取消」的码，任务面板不用分两套
 #[tauri::command]
 pub async fn mongodb_export_to_file(
   request: MongoExportRequest,
@@ -399,10 +405,23 @@ pub async fn mongodb_export_to_file(
 ) -> Result<ExportSummary, QueryError> {
   crate::services::path_guard::refuse_reserved_path(std::path::Path::new(&request.path))
     .map_err(QueryError::message)?;
-  let filter = mongo_shell::parse_document(&request.filter)
-    .map_err(|error| QueryError::message(error.to_string()))?;
-  let sort = mongo_shell::parse_document(&request.sort)
-    .map_err(|error| QueryError::message(error.to_string()))?;
+  let pipeline = match request.pipeline.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    Some(text) => {
+      let parsed =
+        mongo_shell::parse_value(text).map_err(|error| QueryError::message(error.to_string()))?;
+      Some(mongodb::parse_pipeline(parsed).map_err(QueryError::message)?)
+    }
+    None => None,
+  };
+  let (filter, sort) = if pipeline.is_none() {
+    let filter = mongo_shell::parse_document(&request.filter)
+      .map_err(|error| QueryError::message(error.to_string()))?;
+    let sort = mongo_shell::parse_document(&request.sort)
+      .map_err(|error| QueryError::message(error.to_string()))?;
+    (filter, sort)
+  } else {
+    (Default::default(), Default::default())
+  };
   let client = client(&registry, &request.connection_string).map_err(QueryError::message)?;
 
   let mut receiver =
@@ -411,18 +430,37 @@ pub async fn mongodb_export_to_file(
     on_progress.send(progress).ok();
   };
   let mut cancelled = || !matches!(receiver.try_recv(), Err(oneshot::error::TryRecvError::Empty));
-  let result = mongodb::export_to_file(
-    &client,
-    &request.database,
-    &request.collection,
-    filter,
-    sort,
-    request.format,
-    std::path::Path::new(&request.path),
-    &mut report,
-    &mut cancelled,
-  )
-  .await;
+  let result = match pipeline {
+    Some(stages) => {
+      mongodb::export_aggregate_to_file(
+        &client,
+        &request.database,
+        &request.collection,
+        stages,
+        request.format,
+        request.json_array,
+        std::path::Path::new(&request.path),
+        &mut report,
+        &mut cancelled,
+      )
+      .await
+    }
+    None => {
+      mongodb::export_to_file(
+        &client,
+        &request.database,
+        &request.collection,
+        filter,
+        sort,
+        request.format,
+        request.json_array,
+        std::path::Path::new(&request.path),
+        &mut report,
+        &mut cancelled,
+      )
+      .await
+    }
+  };
   cancellation_state.finish(&request.export_id).await;
   result
 }

@@ -689,6 +689,7 @@ async fn an_export_writes_every_matching_document_in_order_with_types_intact() {
     filter.clone(),
     sort.clone(),
     mongo::ExtendedJson::Canonical,
+    false,
     &path,
     &mut |_| reports += 1,
     &mut || false,
@@ -727,6 +728,7 @@ async fn an_export_writes_every_matching_document_in_order_with_types_intact() {
     doc! { "n": 5 },
     Document::new(),
     mongo::ExtendedJson::Relaxed,
+    false,
     &relaxed,
     &mut |_| {},
     &mut || false,
@@ -762,6 +764,7 @@ async fn a_cancelled_export_leaves_no_file_behind() {
     Document::new(),
     Document::new(),
     mongo::ExtendedJson::Relaxed,
+    false,
     &path,
     &mut |_| {},
     // 写了三个之后按取消
@@ -827,6 +830,7 @@ async fn an_exported_file_imports_back_and_bad_lines_are_named_by_line() {
     Document::new(),
     doc! { "n": 1 },
     mongo::ExtendedJson::Canonical,
+    false,
     &exported,
     &mut |_| {},
     &mut || false,
@@ -908,17 +912,17 @@ async fn upsert_replaces_by_id_and_inserts_the_rest() {
   std::fs::remove_file(&path).ok();
 }
 
-/// `--jsonArray` 的文件明确拒绝，而不是把整个数组当成一行坏数据
+/// `--jsonArray` 文件流式导入成功
 #[tokio::test]
-async fn a_json_array_file_is_refused_up_front() {
+async fn a_json_array_file_is_imported_streaming() {
   let Some(client) = client().await else { return };
   let collection = fresh_collection(&client, "smoke_import_array").await;
   let path = import_file("import-array", "[\n{\"n\": 1},\n{\"n\": 2}\n]\n");
-  let error = import(&client, "smoke_import_array", mongo::ImportMode::Insert, &path)
+  let summary = import(&client, "smoke_import_array", mongo::ImportMode::Insert, &path)
     .await
-    .expect_err("refused");
-  assert_eq!(error, mongo::MONGO_IMPORT_JSON_ARRAY);
-  assert_eq!(collection.count_documents(doc! {}).await.expect("count"), 0);
+    .expect("jsonArray import");
+  assert_eq!((summary.rows_read, summary.rows_inserted, summary.rows_failed), (2, 2, 0));
+  assert_eq!(collection.count_documents(doc! {}).await.expect("count"), 2);
   std::fs::remove_file(&path).ok();
 }
 

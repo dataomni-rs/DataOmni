@@ -17,16 +17,18 @@ interface MongoExportDialogProps {
   /** 正在生效的条件与排序，不是输入框里还没按「查询」的草稿 */
   filter: string;
   sort: string;
-  /** 符合条件的文档数；还没数出来是 null */
+  /** 聚合模式下正在生效的只读聚合管道（未处于聚合模式时为 undefined） */
+  pipeline?: string;
+  /** 符合条件的文档数；还没数出来或聚合模式下是 null */
   total: number | null;
   onClose: () => void;
 }
 
 /**
- * 把集合按当前条件导出成文件，交给后台任务（进度、取消在任务面板上）。
+ * 把集合按当前条件或只读聚合管道导出成文件，交给后台任务（进度、取消在任务面板上）。
  *
- * 只有一种文件格式：每行一个文档的 Extended JSON，即 `mongoexport` 的默认输出，
- * `mongoimport` 直接读得回去。可选的只是 JSON 写法——好读还是类型完整。
+ * 支持 NDJSON（每行一个文档，mongoexport 默认）与标准 JSON 数组（--jsonArray），
+ * 以及易读（Relaxed）或保留全部类型（Canonical）Extended JSON 写法。
  */
 export function MongoExportDialog({
   connectionString,
@@ -34,15 +36,18 @@ export function MongoExportDialog({
   collection,
   filter,
   sort,
+  pipeline,
   total,
   onClose
 }: MongoExportDialogProps) {
   const t = useLanguageStore((state) => state.t);
   const startTask = useTaskStore((state) => state.start);
   const [format, setFormat] = useState<ExtendedJsonFormat>('relaxed');
+  const [layout, setLayout] = useState<'ndjson' | 'jsonArray'>('ndjson');
   const [error, setError] = useState<string | null>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const name = `${database}.${collection}`;
+  const activePipeline = pipeline?.trim() ? pipeline.trim() : undefined;
 
   useEffect(() => {
     cancelRef.current?.focus();
@@ -60,7 +65,7 @@ export function MongoExportDialog({
     setError(null);
     const path = await save({
       defaultPath: suggestExportFileName(name, 'json'),
-      filters: [{ name: 'JSON', extensions: ['json'] }]
+      filters: [{ name: 'JSON', extensions: ['json', 'ndjson'] }]
     }).catch((cause) => {
       setError(describeError(cause, t('export.failed')));
       return null;
@@ -72,7 +77,19 @@ export function MongoExportDialog({
     startTask({
       kind: 'export',
       ...taskTitleFields('task.title.export', { name }),
-      payload: { mongo: { connectionString, database, collection, filter, sort, format }, path }
+      payload: {
+        mongo: {
+          connectionString,
+          database,
+          collection,
+          filter,
+          sort,
+          ...(activePipeline ? { pipeline: activePipeline } : {}),
+          format,
+          jsonArray: layout === 'jsonArray'
+        },
+        path
+      }
     });
     onClose();
   };
@@ -103,16 +120,38 @@ export function MongoExportDialog({
 
         <div className="space-y-3 px-5 py-4">
           <Field label={t('export.scope')}>
-            <p className="break-all pt-1 text-sm text-fg">
-              {filter.trim() ? t('mongo.export.scopeFiltered') : t('mongo.export.scopeAll')}
-              {filter.trim() && <code className="ml-1 font-mono text-[13px]">{filter.trim()}</code>}
-            </p>
-            {sort.trim() && (
-              <p className="mt-1 break-all text-sm text-fg-muted">
-                {t('mongo.export.sorted')}
-                <code className="ml-1 font-mono text-[13px]">{sort.trim()}</code>
+            {activePipeline ? (
+              <p className="break-all pt-1 text-sm text-fg">
+                {t('mongo.export.scopeAggregate')}
+                <code className="ml-1 font-mono text-[13px]">{activePipeline}</code>
               </p>
+            ) : (
+              <>
+                <p className="break-all pt-1 text-sm text-fg">
+                  {filter.trim() ? t('mongo.export.scopeFiltered') : t('mongo.export.scopeAll')}
+                  {filter.trim() && <code className="ml-1 font-mono text-[13px]">{filter.trim()}</code>}
+                </p>
+                {sort.trim() && (
+                  <p className="mt-1 break-all text-sm text-fg-muted">
+                    {t('mongo.export.sorted')}
+                    <code className="ml-1 font-mono text-[13px]">{sort.trim()}</code>
+                  </p>
+                )}
+              </>
             )}
+          </Field>
+          <Field label={t('mongo.export.layout')}>
+            <SegmentedControl
+              value={layout}
+              options={[
+                { value: 'ndjson', label: t('mongo.export.ndjson') },
+                { value: 'jsonArray', label: t('mongo.export.jsonArray') }
+              ]}
+              onChange={setLayout}
+            />
+            <p className="mt-2 text-xs text-fg-muted">
+              {layout === 'ndjson' ? t('mongo.export.ndjsonHint') : t('mongo.export.jsonArrayHint')}
+            </p>
           </Field>
           <Field label={t('mongo.export.format')}>
             <SegmentedControl
