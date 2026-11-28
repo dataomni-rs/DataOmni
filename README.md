@@ -598,6 +598,17 @@ bun install
 
 （暂无）
 
+### v1.4.0（2026-11-28）
+
+- **已集成数据库能力缺口集中收口（`EG1–EG8`）**：
+  - **达梦 DM8 可视化建表与改结构**：新增达梦专用建表与单句独立 `ALTER TABLE`（`RENAME COLUMN` / `DROP COLUMN` / `MODIFY` / `ADD COLUMN` / `RENAME TO`、`DEFAULT` 先于 `NOT NULL`、`BIGINT IDENTITY(1,1)` 默认主键、128 字节标识符上限与逐条隐式提交提示），开放结构编辑与可视化建表；
+  - **Redis mTLS 客户端证书与全拓扑 TLS**：单机、多哨兵（Sentinel 寻主与主节点）与 Cluster 模式统一支持客户端证书 + 私钥双向认证（mTLS），缺件或不可读明确报错；
+  - **Elasticsearch / OpenSearch 高可用与只读兼容**：新增 `seedNodes` 多节点故障转移（探活与 `GET`/`HEAD` 自动切换，写请求发出后绝不重复提交，SSH 隧道锁定主节点）；OpenSearch 只读账号遇 `/_resolve/index/*` 返回 `403` 时自动降级至 `_cat/indices` + `_cat/aliases` / `_alias` 展示对象树；
+  - **MongoDB 流式 `--jsonArray`、聚合导出与 `collMod` 改索引**：支持无界文件流式自动识别 NDJSON 与 `--jsonArray` 导入/导出（单文档 20 MiB 防护与 1-based 行号定位）、聚合管道结果导出（递归拦截 `$out`/`$merge`/`$where`/`$function`/`$accumulator`）及索引隐藏 / TTL `expireAfterSeconds` 在线修改（带 `db.runCommand({ collMod })` 预览确认）；
+  - **ClickHouse 显式非事务分批 CSV 追加导入**：通过 HTTP `INSERT INTO ... FORMAT CSV` + `format_csv_null_representation=\N` 支持分批追加与 `Abort`/`Skip` 逐行错误隔离，前端锁定分批模式并显式提示无事务不可回滚；
+  - **Oracle 单连接 TCPS TLS 与 Wallet 目录**：通过单连接 TNS 描述符内联 `PROTOCOL=TCPS` 与 `MY_WALLET_DIRECTORY` 支持双向/单向 TLS 钱包，零全局 `TNS_ADMIN` 污染且拦截 TNS 元字符注入；
+  - **分析型兼容库预设与真库冒烟稳态**：新增 Apache Doris 与 StarRocks（端口 `9030`、首选 TLS、禁用 `mysqldump`、DBeaver 导入映射）快捷预设；`database_smoke` 按能力探测适配 TiDB 与 OceanBase 固有行为差异。
+
 ### v1.3.4（2026-11-28）
 
 - **全仓安全信任边界与纵深防线加固**：
