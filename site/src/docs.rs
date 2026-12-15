@@ -1815,6 +1815,22 @@ static ZH_DATABASES: DocPage = DocPage {
 
 const EN_CHANGELOG_SECTIONS: &[DocSection] = &[
   DocSection {
+    id: "v1-4-1",
+    toc_label: "v1.4.1 (2026-12-15)",
+    heading: "v1.4.1 — 2026-12-15",
+    blocks: &[
+      DocBlock::Paragraph(
+        "Patch release adding one-click full query result clipboard copy, a Copy to clipboard workflow inside Export Result, hardened grid column resizing with full-content double-click auto-fit, and dependency security updates.",
+      ),
+      DocBlock::Bullets(&[
+        "One-click Copy split button in Query Results & Table Data: copy all loaded SQL query rows across pages (respecting filters, multi-column sorting, and custom column order) in one click as TSV with headers, or pick TSV, CSV, JSON, Markdown table, or single-table INSERT SQL from the dropdown; Table Data explicitly scopes copying to visible columns on the current page.",
+        "Copy to clipboard inside Export Result dialog: keeps the lightweight 3-row preview while adding a Copy to clipboard button that reuses column selection, DISTINCT, format, delimiter, NULL representation, and header toggles across Query Results, Table Data, and Local Analytics, guarded by 10,000-row / 5 MiB UTF-8 limits (BOM stripped) and auto-disabled on streaming scopes.",
+        "Hardened column width resizing & full-content double-click fit: widens header resize handles to 12px with a subtle visible divider, accent highlight on hover/drag, mousedown isolation from column reordering, descending z-index across frozen columns in macOS WKWebView, pointer capture, global col-resize cursor lock, Escape-to-cancel, 2,400px drag ceiling, and double-click expand/reset for truncated long fields.",
+        "Narrow-toolbar wrapping & dependency security patches: wraps Query Results toolbar cleanly at 760px half-screen widths, closes open copy menus on external focus, and updates frontend and Rust lockfiles to clear upstream advisories.",
+      ]),
+    ],
+  },
+  DocSection {
     id: "v1-4-0",
     toc_label: "v1.4.0 (2026-11-28)",
     heading: "v1.4.0 — 2026-11-28",
@@ -2014,7 +2030,7 @@ static EN_CHANGELOG: DocPage = DocPage {
   slug: DocSlug::Changelog,
   locale: Locale::En,
   meta_title: "Changelog & Release Notes — DataOmni",
-  meta_description: "Release history, new capabilities, security hardening, and upgrade notes for DataOmni v1.4.0 through v1.0.0 across macOS, Windows, and Linux.",
+  meta_description: "Release history, new capabilities, security hardening, and upgrade notes for DataOmni v1.4.1 through v1.0.0 across macOS, Windows, and Linux.",
   breadcrumb_group: "Releases",
   title: "Changelog",
   lead: "User-facing release highlights, security hardening milestones, and on-disk configuration compatibility guarantees across DataOmni releases.",
@@ -2023,6 +2039,22 @@ static EN_CHANGELOG: DocPage = DocPage {
 };
 
 const ZH_CHANGELOG_SECTIONS: &[DocSection] = &[
+  DocSection {
+    id: "v1-4-1",
+    toc_label: "v1.4.1（2026-12-15）",
+    heading: "v1.4.1 — 2026-12-15",
+    blocks: &[
+      DocBlock::Paragraph(
+        "体验增强与缺陷修复版本：补齐查询结果工具栏跨页一键复制与导出弹窗「复制到剪贴板」闭环，修复查询结果与表数据网格列宽拖拽与双击展开体验，并同步清零前端与 Rust 依赖安全告警。",
+      ),
+      DocBlock::Bullets(&[
+        "查询结果与表数据工具栏一键「复制」分割按钮：SQL 查询结果主点击跨分页一键复制全部已查出结果（尊重客户端筛选、多列排序与自定义列序，含列名 TSV），下拉菜单支持 TSV、CSV、JSON、Markdown 表格与单表 INSERT SQL；表数据视图同位置限定当前页可见列并明确标注「当前页 N 行」。",
+        "「导出结果」弹窗新增「复制到剪贴板」与体量护栏：保留 3 行轻量预览，复用选列、DISTINCT、格式、分隔符、NULL 写法与表头开关，覆盖查询结果、表数据与本地分析三处入口；内置 10,000 行与 5 MiB UTF-8 上限保护并强制去除剪贴板 BOM，切至流式范围自动禁用并说明原因。",
+        "网格列宽自由拖动与双击全内容自适应修复：列边界把手扩大至 12px 并常驻浅竖线、悬停/拖动加粗高亮强调色，阻止 mousedown 冒泡避免误触列头重排，修复表数据冻结列在 macOS WKWebView 下遮挡前序把手命中区的问题；补齐指针捕获、全局 col-resize 光标锁、Esc 撤销与 2400px 拖拽上限，双击截断长列按完整内容展开、再双击恢复默认。",
+        "窄屏工具栏折行与依赖安全补丁：760px 半屏宽下结果工具栏整块折行不压字，复制菜单自动随外部焦点收起；同步升级前端与 Rust 锁文件安全补丁。",
+      ]),
+    ],
+  },
   DocSection {
     id: "v1-4-0",
     toc_label: "v1.4.0（2026-11-28）",
@@ -2223,7 +2255,7 @@ static ZH_CHANGELOG: DocPage = DocPage {
   slug: DocSlug::Changelog,
   locale: Locale::Zh,
   meta_title: "版本更新记录与发布说明 — DataOmni",
-  meta_description: "DataOmni v1.4.0、v1.3.4 与 v1.3.0 至 v1.0.0 正式版引擎缺口收口、安全加固、类 Excel 网格交互与配置文件前后向兼容说明。",
+  meta_description: "DataOmni v1.4.1、v1.4.0 与 v1.3.x 至 v1.0.0 正式版一键复制、列宽拖拽、引擎缺口收口与配置文件前后向兼容说明。",
   breadcrumb_group: "版本发布",
   title: "版本更新记录",
   lead: "记录 DataOmni 每个正式版本面向用户的核心能力演进、安全加固里程碑与本地配置兼容保障。",
