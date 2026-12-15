@@ -30,7 +30,7 @@
 | v1.3.1 缺口收口与国产库 | openGauss SM3、无前缀裸列补全、Redis Sentinel 多哨兵/`READONLY` 切主、OceanBase 表达式默认值、KingbaseES、活跃会话与锁等待面板、达梦 DM8（[`rfcs/driver-and-gap-closure.md`](rfcs/driver-and-gap-closure.md)） | [x] `DC0–DC7` 全部合并（`DC0–DC4` + `DC6` PR `#69`、`DC7` PR `#70`、`DC5` 达梦 DM8 `odbc` feature PR `#71`），已于 2026-11-22 正式发布 `v1.3.1`（三平台 10 项产物、`latest.json`、`dataomni-rs/homebrew-tap` 与 `dataomni.dev` 全量上线） |
 | v1.3.4 架构稳固与安全加固 | 2026-11-28 全仓架构与安全深度审计收口：信任边界与注入封堵（`H1–H7`）、前端竞态/方言收口与后端并发阻塞修复（`H8–H13`）、纵深防线与按变化边界结构减债（`H14–H18`） | [x] `H1–H18` 三批全部收口，已于 2026-11-28 正式发布 `v1.3.4`（PR `#86` / `#87` / `#88` + tag `v1.3.4`） |
 | v1.4.0 集成库缺口收口 | 达梦改结构、Redis mTLS、OpenSearch 只读兼容、MongoDB `--jsonArray`/聚合导出/`collMod`、ES 多节点容错、兼容库冒烟稳态、Doris/StarRocks 预设、ClickHouse 非事务 CSV 追加与 Oracle TCPS/Wallet（[`rfcs/engine-gap-closure-1.4.md`](rfcs/engine-gap-closure-1.4.md)） | [x] `EG0-E2`、`EG1–EG8` 全部落地并通过全量闸门（`EG0-E1` 达梦 ODBC `EXPLAIN` 留待 `cu` 真库复测） |
-| v1.4.x 查询结果一键复制 | 结果工具栏跨页一键复制（TSV/CSV/JSON/Markdown/SQL）+ 导出弹窗补「复制到剪贴板」与大体积护栏 | [ ] `CP0–CP4` 已规划待启动 |
+| v1.4.x 查询结果一键复制 | 结果工具栏跨页一键复制（TSV/CSV/JSON/Markdown/SQL）+ 导出弹窗补「复制到剪贴板」与大体积护栏 | [-] `CP0` 已完成，推进 `CP1–CP4` |
 | v2.0 商业企业版筹备 | 面向企业的收费版（国产信创深度包 + 云数据库企业认证包 + 私有部署团队治理控制面），私有 crate 隔离不破坏 MIT 开源主仓（[`rfcs/team-enterprise-edition.md`](rfcs/team-enterprise-edition.md)） | [ ] 架构草案已定稿（`ENT0–ENT4`），位于 `v1.4.0` 收口之后启动 |
 | 持续运维与条件项 | `V1` 跨平台实机验收、`V2` Nightly 稳态、`U3` 外部渠道与目录、`M2` 国产库、`M3` MAS 沙盒变体（`rfcs/roadmap-1.3.md` 长期跟踪项） | [-] `P4` 已清零；`M2` 已并入 `DC5–DC6` 跟踪，其余按外部触发条件推进 |
 
@@ -298,9 +298,11 @@
 
 定位：解决「导出预览固定 3 行、超过 3 行必须落盘才能复制」与「`⌘A`/`⌘C` 仅覆盖当前页、缺常用格式」两个高频痛点；完全复用前端内存数据（`orderedSortedRows` / `visibleRows`）与 `src/utils/exportResult.ts` 既有序列化逻辑，零后端命令、零新依赖、不破坏 `fixtures/export-conformance.json` 双端契约。
 
-- [ ] CP0 大结果集剪贴板序列化耗时与体量基准实测（前置校准）
-  - 针对 `1,000 / 5,000 / 10,000` 行 × `10` 列（含长 URL、路径、多行文本、JSON 与 `NULL`）实测 `TSV` / `CSV` / `JSON` / `Markdown` / `INSERT SQL` 五种格式的序列化耗时与 UTF-8 字节膨胀倍数；
-  - 依据实测数据拍板剪贴板体积与行数护栏阈值（候选基线 `MAX_CLIPBOARD_BYTES = 5 MiB`、`MAX_CLIPBOARD_ROWS = 10_000`），结论写回本条目并作为 `CP1` 单测常量依据。
+- [x] CP0 大结果集剪贴板序列化耗时与体量基准实测（前置校准，实测校准基线）
+  - 实测样本：10 列真实宽字段（32 位十六进制 ID、19 位 `bigint`、长 URL/路径、中文带 `,`/`|` 文件名、多行 JSON、多行含引号备注、`NULL`、`datetime`）与 10 列窄表两套数据集；
+  - 宽表耗时与体量（中位数）：`1,000` 行 `0.79–2.25ms`（`0.44–0.69 MiB`）、`5,000` 行 `3.48–7.01ms`（`2.20–3.47 MiB`）、`10,000` 行 `6.79–13.02ms`（TSV/CSV `4.41 MiB`、Markdown `4.43 MiB`、SQL INSERT `6.34 MiB`、JSON `6.95 MiB`，较 TSV 膨胀 `1.00×–1.58×`）；
+  - 窄表 10,000 行膨胀倍数：TSV `0.64 MiB`、SQL INSERT `2.22 MiB`（`3.48×`）、JSON `2.40 MiB`（`3.77×`）；
+  - 拍板护栏常量：`MAX_CLIPBOARD_ROWS = 10_000`（先判行数防大结果空耗 CPU，序列化耗时 `< 15ms`，覆盖默认 `1,000` 行上限 10 倍）与 `MAX_CLIPBOARD_BYTES = 5 * 1024 * 1024`（`5 MiB`，放行 1 万行常规 TSV/CSV/Markdown 及窄表全格式，同时拦截膨胀至 6–7 MiB 的宽表 JSON/SQL 与超大 BLOB，引导导出文件）。
 - [ ] CP1 剪贴板导出纯函数与体量护栏（`src/utils/clipboardExport.ts` + `.test.ts`）
   - 复用 `serializeExport` 实现 `TSV` / `CSV` / `JSON` / `INSERT SQL` 剪贴板序列化，**强制关闭 UTF-8 BOM**（`byteOrderMark: false`），避免隐形 `\uFEFF` 污染粘贴目标；
   - 新增 `toMarkdownTable(columns, rows)`（转义 `|` 为 `\|`、归一化换行为空格、`NULL` 显式输出、JSON 压单行），不触动 `export-conformance.json`；
