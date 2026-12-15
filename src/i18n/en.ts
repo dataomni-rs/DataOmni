@@ -1304,7 +1304,7 @@ export const en: Translations = {
   'grid.sortNoneHint': '{column}: click to sort ascending',
   'grid.sortMultiHint': '{base} (Shift+click to add secondary sort)',
   'grid.resizeColumn': 'Resize column',
-  'grid.resizeColumnTitle': 'Drag to resize, double-click to auto-fit',
+  'grid.resizeColumnTitle': 'Drag to resize, double-click to fit content or reset',
   'panel.resetHint': '{label} (double-click to reset)',
   'panel.collapseSidebar': 'Collapse the sidebar',
   'panel.expandSidebar': 'Expand the sidebar',

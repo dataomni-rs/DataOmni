@@ -1089,6 +1089,7 @@ export const QueryResultScrollTable: React.FC<QueryResultScrollTableProps> = ({
                     </div>
                     <ColumnResizeHandle
                       active={resizingIndex === origIndex}
+                      edge={!canEdit && displayIndex === normalizedColumnOrder.length - 1 ? 'inside' : 'center'}
                       onPointerDown={(event) => startResize(origIndex, event)}
                       onDoubleClick={() => autoFitColumn(origIndex)}
                     />

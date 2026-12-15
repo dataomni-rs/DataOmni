@@ -156,26 +156,126 @@ export function measureColumnWidths(
     { ...COLUMN_WIDTH_DEFAULTS, ...options };
   const sample = rows.length > sampleRows ? rows.slice(0, sampleRows) : rows;
 
-  return columns.map((column, index) => {
-    let widestContent = 0;
+  return columns.map((column, index) =>
+    measureSingleColumnWidth(column, sample, index, {
+      minWidth,
+      maxWidth,
+      charWidth,
+      padding,
+      headerExtra,
+      headerBadge: headerBadges[index] ?? 0
+    })
+  );
+}
 
-    for (const row of sample) {
-      const value = row[index];
-      // 行比列短时该位置当作空，不参与加宽
-      if (value === undefined) {
-        continue;
-      }
-      // 量的必须是单元格真正显示的那个形态，否则宽度和内容对不上
-      widestContent = Math.max(widestContent, displayWidthInChars(formatResultValueOneLine(value)));
+interface SingleColumnWidthOptions {
+  minWidth: number;
+  maxWidth: number;
+  charWidth: number;
+  padding: number;
+  headerExtra: number;
+  headerBadge: number;
+}
+
+function measureSingleColumnWidth(
+  column: string,
+  sample: readonly (readonly SerializedResultValue[])[],
+  index: number,
+  options: SingleColumnWidthOptions
+): number {
+  let widestContent = 0;
+
+  for (const row of sample) {
+    const value = row[index];
+    // 行比列短时该位置当作空，不参与加宽
+    if (value === undefined) {
+      continue;
     }
+    // 量的必须是单元格真正显示的那个形态，否则宽度和内容对不上
+    widestContent = Math.max(widestContent, displayWidthInChars(formatResultValueOneLine(value)));
+  }
 
-    // 表头和内容各自算一遍取大：两者的额外开销不一样，表头多一个排序按钮
-    const contentPixels = widestContent * charWidth + padding;
-    const headerPixels =
-      displayWidthInChars(column) * charWidth + padding + headerExtra + (headerBadges[index] ?? 0);
+  // 表头和内容各自算一遍取大：两者的额外开销不一样，表头多一个排序按钮
+  const contentPixels = widestContent * options.charWidth + options.padding;
+  const headerPixels =
+    displayWidthInChars(column) * options.charWidth
+    + options.padding
+    + options.headerExtra
+    + options.headerBadge;
 
-    return clampColumnWidth(Math.max(contentPixels, headerPixels), { minWidth, maxWidth });
+  return clampColumnWidth(Math.max(contentPixels, headerPixels), {
+    minWidth: options.minWidth,
+    maxWidth: options.maxWidth
   });
+}
+
+/**
+ * 为列宽手动覆盖生成稳定键：唯一列名原样使用（翻页、重跑不丢用户调好的宽），
+ * 同名列（如 JOIN 结果里的多个 `id`）按出现顺序附加 `#0` / `#1` 互不干扰。
+ */
+export function columnWidthKeys(columns: readonly string[]): string[] {
+  const counts = new Map<string, number>();
+  for (const column of columns) {
+    counts.set(column, (counts.get(column) ?? 0) + 1);
+  }
+  const seen = new Map<string, number>();
+  return columns.map((column) => {
+    if ((counts.get(column) ?? 0) <= 1) {
+      return column;
+    }
+    const occurrence = seen.get(column) ?? 0;
+    seen.set(column, occurrence + 1);
+    return `${column}#${occurrence}`;
+  });
+}
+
+/**
+ * 估算单列「双击自适应」的目标宽度：解除默认 360px 估算上限，按当前页实际最长内容展开，
+ * 仅受手动拖拽上下限约束。
+ */
+export function measureAutoFitColumnWidth(
+  column: string,
+  rows: readonly (readonly SerializedResultValue[])[],
+  columnIndex: number,
+  options: Omit<ColumnWidthOptions, 'headerBadges'> & { headerBadge?: number } = {}
+): number {
+  const {
+    minWidth = COLUMN_WIDTH_DEFAULTS.minWidth,
+    maxWidth = COLUMN_WIDTH_DEFAULTS.maxWidth,
+    sampleRows = COLUMN_WIDTH_DEFAULTS.sampleRows,
+    charWidth = COLUMN_WIDTH_DEFAULTS.charWidth,
+    padding = COLUMN_WIDTH_DEFAULTS.padding,
+    headerExtra = COLUMN_WIDTH_DEFAULTS.headerExtra,
+    headerBadge = 0
+  } = options;
+  const sample = rows.length > sampleRows ? rows.slice(0, sampleRows) : rows;
+  return measureSingleColumnWidth(column, sample, columnIndex, {
+    minWidth,
+    maxWidth,
+    charWidth,
+    padding,
+    headerExtra,
+    headerBadge
+  });
+}
+
+/**
+ * 计算双击列边界后的下一个手动覆盖值：
+ * - 返回数字：展开/对齐到完整内容宽度；
+ * - 返回 `null`：清除手动覆盖、恢复默认估算宽；
+ * - 返回 `undefined`：已经是最优且无覆盖，保持不动。
+ */
+export function nextAutoFitWidth(params: {
+  currentWidth: number;
+  defaultWidth: number;
+  fullFitWidth: number;
+  hasOverride: boolean;
+}): number | null | undefined {
+  const { currentWidth, defaultWidth, fullFitWidth, hasOverride } = params;
+  if (fullFitWidth !== defaultWidth) {
+    return currentWidth === fullFitWidth ? null : fullFitWidth;
+  }
+  return hasOverride ? null : undefined;
 }
 
 /** 按列名索引的行转成位置数组；缺失的列留 null（显示为 NULL，宽度按四个字符算） */

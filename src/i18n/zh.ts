@@ -1328,7 +1328,7 @@ export const zh = {
   'grid.sortNoneHint': '{column}：点击按此列升序',
   'grid.sortMultiHint': '{base}（按住 Shift 点击可追加次级排序）',
   'grid.resizeColumn': '调整列宽',
-  'grid.resizeColumnTitle': '拖动调整列宽，双击恢复自适应',
+  'grid.resizeColumnTitle': '拖动调整列宽，双击按内容展开/恢复默认',
   'panel.resetHint': '{label}（双击恢复默认）',
   'panel.collapseSidebar': '折叠侧边栏',
   'panel.expandSidebar': '展开侧边栏',

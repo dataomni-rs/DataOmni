@@ -624,4 +624,52 @@ describe('结果工具栏一键复制（CP3）', () => {
     expect(writeText).not.toHaveBeenCalled();
     expect(container.textContent).toContain('exceeds the');
   });
+
+  it('列宽可自由拖动与双击展开长字段，且不触发列重排或尾列越界', async () => {
+    const longUrl = 'https://t.weviva.com.cn:14021/weviva-app/profile/upload/2026/12/15/long-photo-asset.jpg';
+    await render({
+      columns: ['user_id', 'file_url', 'file_path'],
+      rows: [['52bcfb965db69212166dae7b9919b123', longUrl, '/home/appuser/deploy/profile/upload/2026/a.jpg']],
+      affected_rows: 1,
+      execution_time: 8,
+      editability: { editable: false, reason: 'complex-query' }
+    });
+
+    const cols = () => [...container.querySelectorAll<HTMLTableColElement>('colgroup col')];
+    const handles = container.querySelectorAll<HTMLElement>('thead [role="separator"]');
+    expect(handles.length).toBe(3);
+
+    // 只读结果最后一列的把手贴内侧，避免向右探出表格右边界
+    expect(handles[0].className).toContain('translate-x-1/2');
+    expect(handles[2].className).not.toContain('translate-x-1/2');
+
+    // 拖动第 2 列（file_url）变宽 240px，列顺序不被误改成重排
+    const initialUrlWidth = Number.parseInt(cols()[1].style.width, 10);
+    expect(initialUrlWidth).toBe(360);
+    const EventCtor = typeof PointerEvent === 'function' ? PointerEvent : MouseEvent;
+
+    await act(async () => {
+      handles[1].dispatchEvent(new EventCtor('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 400 }));
+      handles[1].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, clientX: 400 }));
+      window.dispatchEvent(new EventCtor('pointermove', { bubbles: true, clientX: 640 }));
+      window.dispatchEvent(new EventCtor('pointerup', { bubbles: true, clientX: 640 }));
+    });
+
+    expect(Number.parseInt(cols()[1].style.width, 10)).toBe(initialUrlWidth + 240);
+    const colOrder = [...container.querySelectorAll<HTMLTableCellElement>('thead th[data-col-orig-index]')]
+      .map((th) => th.dataset.colOrigIndex);
+    expect(colOrder).toEqual(['0', '1', '2']);
+
+    // 双击被截断的长列（file_url）展开至完整内容宽，再双击恢复 360px
+    await act(async () => {
+      handles[1].dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+    });
+    const autoExpanded = Number.parseInt(cols()[1].style.width, 10);
+    expect(autoExpanded).toBeGreaterThan(360);
+
+    await act(async () => {
+      handles[1].dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+    });
+    expect(Number.parseInt(cols()[1].style.width, 10)).toBe(360);
+  });
 });

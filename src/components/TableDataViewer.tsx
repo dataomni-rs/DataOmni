@@ -2212,8 +2212,14 @@ export default function TableDataViewer({
                                 data-col-orig-index={index}
                                 data-col-display-index={visiblePosition}
                                 // 冻结列自己接管 sticky：thead 的 sticky top 只管纵向，
-                                // 横向要在每个 th 上单独钉住，并压过后面滚过来的列
-                                style={frozenLeft === null ? undefined : { left: `${frozenLeft}px` }}
+                                // 横向要在每个 th 上单独钉住，并压过后面滚过来的列；
+                                // 靠前的冻结列给更高的 z-index（38 递减至 30），防止右侧相邻冻结列
+                                // 的层叠上下文盖住前一列拖动把手的右半边命中区
+                                style={
+                                  frozenLeft === null
+                                    ? undefined
+                                    : { left: `${frozenLeft}px`, zIndex: Math.max(30, 38 - visiblePosition) }
+                                }
                                 onMouseDown={(event) => columnReorder.startColumnDrag(index, visiblePosition, event)}
                                 onContextMenu={(event) => {
                                   event.preventDefault();
