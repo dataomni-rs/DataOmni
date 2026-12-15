@@ -127,13 +127,21 @@ export function ResultCopyButton({
         closeMenu(false);
       }
     };
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target as Node;
+      if (!groupRef.current?.contains(target) && !menuRef.current?.contains(target)) {
+        closeMenu(false);
+      }
+    };
     const onDismiss = () => closeMenu(false);
 
     document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('focusin', onFocusIn);
     window.addEventListener('scroll', onDismiss, true);
     window.addEventListener('resize', onDismiss);
     return () => {
       document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('focusin', onFocusIn);
       window.removeEventListener('scroll', onDismiss, true);
       window.removeEventListener('resize', onDismiss);
     };
@@ -321,7 +329,7 @@ export function ResultCopyButton({
           aria-labelledby={triggerId}
           style={{ left: `${menuPosition.left}px`, top: `${menuPosition.top}px` }}
           onKeyDown={handleMenuKeyDown}
-          className="fixed z-50 min-w-44 rounded-control border border-line-strong bg-surface py-1 shadow-lg"
+          className="fixed z-40 min-w-44 rounded-control border border-line-strong bg-surface py-1 shadow-lg"
         >
           <div className="border-b border-line px-3 py-1 text-[11px] text-fg-subtle">
             {scopeLabel}

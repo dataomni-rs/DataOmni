@@ -691,10 +691,10 @@ export const QueryResultScrollTable: React.FC<QueryResultScrollTableProps> = ({
   return (
     <div className="border rounded-panel overflow-clip bg-surface relative">
       {/* 头部信息栏 */}
-      <div className="px-4 py-3 bg-surface-sunken border-b flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b bg-surface-sunken px-4 py-3">
         {/* 窄窗口（半屏笔记本）里：行数、耗时这类事实不许折行，提示文字截成一行、
-            全文放 title，按钮组不让位——此前「3 rows」折成两行、复制提示折成五行 */}
-        <div className="mr-4 flex min-w-0 flex-1 items-center gap-4 text-sm text-fg-muted">
+            全文放 title；放不下整排按钮时让按钮组整块折到下一行，不压住耗时文字 */}
+        <div className="flex min-w-[12rem] flex-1 items-center gap-4 overflow-hidden text-sm text-fg-muted">
           {label && <span className="shrink-0 whitespace-nowrap font-medium text-fg">{label}</span>}
           {/* 返回行的语句说行数，不返回的说影响了几行——此前两句一起印，SELECT 上
               「影响行数」就是行数本身（前端拿 rows.length 填的），DML 上「0 行」是噪音 */}
@@ -731,7 +731,7 @@ export const QueryResultScrollTable: React.FC<QueryResultScrollTableProps> = ({
           {returnsRows && <span className="min-w-0 truncate text-fg-subtle" title={copyHint}>{copyHint}</span>}
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">
           {canEdit && (
             <button
               onClick={showAddRowForm}
