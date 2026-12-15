@@ -458,3 +458,170 @@ describe('单列复制与单列导出', () => {
     expect(container.textContent).not.toContain('Stage insert');
   });
 });
+
+describe('结果工具栏一键复制（CP3）', () => {
+  const writeText = vi.fn();
+
+  beforeEach(() => {
+    writeText.mockReset();
+    writeText.mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText }
+    });
+  });
+
+  const buttonByText = (text: string) => {
+    const found = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.trim() === text);
+    if (!found) {
+      throw new Error(`找不到按钮「${text}」`);
+    }
+    return found;
+  };
+
+  const openCopyMenu = async () => {
+    const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="More copy formats"]');
+    if (!trigger) {
+      throw new Error('找不到「More copy formats」下拉按钮');
+    }
+    await act(async () => {
+      trigger.click();
+    });
+    const menu = document.querySelector<HTMLElement>('[role="menu"]');
+    if (!menu) {
+      throw new Error('下拉菜单未打开');
+    }
+    return menu;
+  };
+
+  it('跨分页一键复制全部已查出结果（30 行 > 默认每页 25 行），并尊重客户端排序', async () => {
+    const rows = Array.from({ length: 30 }, (_, index) => [index + 1, `user_${index + 1}`]);
+    await render({
+      columns: ['id', 'name'],
+      rows,
+      affected_rows: 30,
+      execution_time: 12
+    });
+
+    // 当前第 1 页只画 25 行
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(25);
+
+    await act(async () => {
+      buttonByText('Copy').click();
+    });
+
+    expect(writeText).toHaveBeenCalledTimes(1);
+    const copied = writeText.mock.calls[0][0] as string;
+    const lines = copied.split('\n');
+    expect(lines).toHaveLength(31);
+    expect(lines[0]).toBe('id\tname');
+    expect(lines[1]).toBe('1\tuser_1');
+    expect(lines[30]).toBe('30\tuser_30');
+    expect(container.textContent).toContain('Copied 30 rows');
+
+    // 点列头排序按钮两次（升序 -> 降序），再复制验证次序跟随排序
+    const idSortBtn = container.querySelector<HTMLButtonElement>('thead th[data-col-orig-index="0"] button');
+    if (!idSortBtn) throw new Error('找不到 id 列头排序按钮');
+    await act(async () => {
+      idSortBtn.click();
+    });
+    await act(async () => {
+      idSortBtn.click();
+    });
+
+    await act(async () => {
+      const copyBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
+        .find((button) => button.textContent?.trim() === 'Copy' || button.textContent?.trim().startsWith('Copied '));
+      copyBtn?.click();
+    });
+
+    const sortedLines = (writeText.mock.calls[1][0] as string).split('\n');
+    expect(sortedLines[1]).toBe('30\tuser_30');
+    expect(sortedLines[30]).toBe('1\tuser_1');
+  });
+
+  it('下拉菜单支持 JSON / Markdown / INSERT SQL，且无法识别来源表时隐藏 INSERT SQL', async () => {
+    await render({
+      columns: ['id', 'name'],
+      rows: [[1, 'ada'], [2, 'bob|jr']],
+      affected_rows: 2,
+      execution_time: 4,
+      editability: { editable: true, schema: null, table: 'users', keyColumns: ['id'] },
+      tableColumns: [
+        { name: 'id', data_type: 'int', is_nullable: false, is_primary_key: true },
+        { name: 'name', data_type: 'varchar', is_nullable: false, is_primary_key: false }
+      ]
+    });
+
+    let menu = await openCopyMenu();
+    expect(menu.textContent).toContain('Copy all 2 rows');
+    const items = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+      .map((btn) => btn.textContent?.trim());
+    expect(items).toEqual(['TSV (with headers)', 'CSV (with headers)', 'JSON', 'Markdown table', 'INSERT SQL']);
+
+    await act(async () => {
+      [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+        .find((btn) => btn.textContent?.trim() === 'JSON')?.click();
+    });
+    expect(JSON.parse(writeText.mock.calls[0][0] as string)).toEqual([
+      { id: 1, name: 'ada' },
+      { id: 2, name: 'bob|jr' }
+    ]);
+
+    menu = await openCopyMenu();
+    await act(async () => {
+      [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+        .find((btn) => btn.textContent?.trim() === 'Markdown table')?.click();
+    });
+    expect(writeText.mock.calls[1][0]).toBe(
+      '| id | name |\n| --- | --- |\n| 1 | ada |\n| 2 | bob\\|jr |'
+    );
+
+    menu = await openCopyMenu();
+    await act(async () => {
+      [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+        .find((btn) => btn.textContent?.trim() === 'INSERT SQL')?.click();
+    });
+    expect(writeText.mock.calls[2][0] as string).toContain('INSERT INTO');
+    expect(writeText.mock.calls[2][0] as string).toContain('users');
+
+    // 复杂只读查询无法识别单表，不提供 INSERT SQL
+    await render({
+      columns: ['id', 'name'],
+      rows: [[1, 'ada']],
+      affected_rows: 1,
+      execution_time: 4,
+      editability: { editable: false, reason: 'complex-query' }
+    });
+    menu = await openCopyMenu();
+    const readOnlyItems = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+      .map((btn) => btn.textContent?.trim());
+    expect(readOnlyItems).not.toContain('INSERT SQL');
+
+    // Esc 关闭下拉菜单并将焦点交回触发按钮
+    await act(async () => {
+      menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="More copy formats"]');
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('超过 10,000 行上限时拦截并展示错误横幅，不写入剪贴板', async () => {
+    const oversized = Array.from({ length: 10_001 }, (_, i) => [i]);
+    await render({
+      columns: ['id'],
+      rows: oversized,
+      affected_rows: 10_001,
+      execution_time: 20
+    });
+
+    await act(async () => {
+      buttonByText('Copy').click();
+    });
+
+    expect(writeText).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('exceeds the');
+  });
+});

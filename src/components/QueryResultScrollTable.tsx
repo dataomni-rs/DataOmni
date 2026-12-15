@@ -70,6 +70,7 @@ import { GridRowInspector } from './GridRowInspector';
 import { supportsFeature } from '../contracts/databaseSupport';
 import { useLanguageStore } from '../stores/languageStore';
 import { ExportResultDialog, type ExportScope } from './ExportResultDialog';
+import { ResultCopyButton } from './ResultCopyButton';
 import { ResultChartDialog } from './ResultChartDialog';
 import { DataProfileDialog, type DataProfileSource } from './DataProfileDialog';
 import { LocalAnalyticsDialog, type LocalAnalyticsSource } from './LocalAnalyticsDialog';
@@ -168,6 +169,7 @@ export const QueryResultScrollTable: React.FC<QueryResultScrollTableProps> = ({
   const [committing, setCommitting] = useState(false);
   const [commitFailure, setCommitFailure] = useState<CommitFailure | null>(null);
   const [commitError, setCommitError] = useState<string | null>(null);
+  const [bulkCopyError, setBulkCopyError] = useState<string | null>(null);
   
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   /** 表格本身的高度。量它而不是量滚动容器的 scrollHeight——后者会被我们
@@ -196,6 +198,7 @@ export const QueryResultScrollTable: React.FC<QueryResultScrollTableProps> = ({
     setShowChanges(false);
     setCommitFailure(null);
     setCommitError(null);
+    setBulkCopyError(null);
   }, [statementId, result]);
 
   const rawTotalRows = result.rows.length;
@@ -672,6 +675,18 @@ export const QueryResultScrollTable: React.FC<QueryResultScrollTableProps> = ({
   const copyHint = t('result.copyHint', { shortcut: formatShortcut(SHORTCUTS.copySelection) });
   // DDL / DML 没有格子：复制提示、图表、导出都无从说起
   const returnsRows = result.columns.length > 0;
+  const copySqlContext = useMemo(
+    () => (editability?.editable
+      ? {
+        tableName: editability.table,
+        dialect,
+        computedColumns: computedColumnNames(result.tableColumns ?? []),
+        identityColumns: alwaysIdentityColumnNames(result.tableColumns ?? []),
+        sequenceColumns: sequenceColumnNames(result.tableColumns ?? [])
+      }
+      : undefined),
+    [dialect, editability, result.tableColumns]
+  );
 
   return (
     <div className="border rounded-panel overflow-clip bg-surface relative">
@@ -769,6 +784,23 @@ export const QueryResultScrollTable: React.FC<QueryResultScrollTableProps> = ({
                 <BarChart3 size={14} />
                 <span>{t('result.chart')}</span>
               </button>
+              <ResultCopyButton
+                columns={orderedColumns}
+                rows={orderedSortedRows}
+                disabled={totalRows === 0}
+                primaryTitle={
+                  result.truncated
+                    ? t('result.copyAllTruncatedTitle', { count: orderedSortedRows.length })
+                    : t('result.copyAllTitle', { count: orderedSortedRows.length })
+                }
+                scopeLabel={
+                  result.truncated
+                    ? t('result.copyScopeTruncated', { count: orderedSortedRows.length })
+                    : t('result.copyScopeAll', { count: orderedSortedRows.length })
+                }
+                sqlContext={copySqlContext}
+                onError={setBulkCopyError}
+              />
               <button
                 onClick={() => setExportIntent({})}
                 disabled={totalRows === 0}
@@ -861,6 +893,23 @@ export const QueryResultScrollTable: React.FC<QueryResultScrollTableProps> = ({
       {cells.copyError && (
         <div className="border-b border-danger-line bg-danger-soft px-3 py-1.5 text-xs text-danger">
           {t('result.copyFailed', { reason: cells.copyError })}
+        </div>
+      )}
+
+      {bulkCopyError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-2 border-b border-danger-line bg-danger-soft px-3 py-1.5 text-xs text-danger"
+        >
+          <span>{bulkCopyError}</span>
+          <button
+            type="button"
+            onClick={() => setBulkCopyError(null)}
+            className="shrink-0 text-danger/70 hover:text-danger"
+            aria-label={t('common.close')}
+          >
+            <X size={12} aria-hidden="true" />
+          </button>
         </div>
       )}
 

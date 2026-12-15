@@ -609,3 +609,64 @@ describe('TableDataViewer（单列复制与单列导出）', () => {
     expect(resetCols).toEqual(['0', '1', '2']);
   });
 });
+
+describe('TableDataViewer（工具栏复制当前页，CP3）', () => {
+  const writeText = vi.fn();
+
+  beforeEach(() => {
+    writeText.mockReset();
+    writeText.mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText }
+    });
+    readQuery.mockImplementation(async (sql: string) => (
+      sql.startsWith('SELECT COUNT(*)')
+        ? [{ total: 50 }]
+        : [
+          { id: 1, fs: { type: 'binary', value: 'ff000102' }, note: 'alpha' },
+          { id: 2, fs: { type: 'binary', value: '00aa' }, note: 'beta' }
+        ]
+    ));
+  });
+
+  it('一键复制当前页可见列并显式注明「当前页」，下拉支持 Markdown 与 INSERT SQL', async () => {
+    await act(async () => {
+      root.render(<TableDataViewer connection={connection} tableName="t" schema="db" initialTab="data" />);
+    });
+
+    const copyBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.trim() === 'Copy');
+    if (!copyBtn) throw new Error('找不到 Copy 按钮');
+
+    await act(async () => {
+      copyBtn.click();
+    });
+
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(writeText.mock.calls[0][0]).toBe('id\tfs\tnote\n1\t0xff000102\talpha\n2\t0x00aa\tbeta');
+    expect(container.textContent).toContain('Copied 2 rows (page)');
+
+    const moreBtn = container.querySelector<HTMLButtonElement>('button[aria-label="More copy formats"]');
+    if (!moreBtn) throw new Error('找不到 More copy formats 按钮');
+    await act(async () => {
+      moreBtn.click();
+    });
+
+    const menu = document.querySelector<HTMLElement>('[role="menu"]');
+    if (!menu) throw new Error('复制菜单未打开');
+    expect(menu.textContent).toContain('Copy current page (2 rows, visible columns)');
+
+    const items = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+      .map((btn) => btn.textContent?.trim());
+    expect(items).toEqual(['TSV (with headers)', 'CSV (with headers)', 'JSON', 'Markdown table', 'INSERT SQL']);
+
+    await act(async () => {
+      [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+        .find((btn) => btn.textContent?.trim() === 'Markdown table')?.click();
+    });
+    expect(writeText.mock.calls[1][0]).toBe(
+      '| id | fs | note |\n| --- | --- | --- |\n| 1 | 0xff000102 | alpha |\n| 2 | 0x00aa | beta |'
+    );
+  });
+});
