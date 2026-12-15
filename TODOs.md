@@ -30,6 +30,7 @@
 | v1.3.1 缺口收口与国产库 | openGauss SM3、无前缀裸列补全、Redis Sentinel 多哨兵/`READONLY` 切主、OceanBase 表达式默认值、KingbaseES、活跃会话与锁等待面板、达梦 DM8（[`rfcs/driver-and-gap-closure.md`](rfcs/driver-and-gap-closure.md)） | [x] `DC0–DC7` 全部合并（`DC0–DC4` + `DC6` PR `#69`、`DC7` PR `#70`、`DC5` 达梦 DM8 `odbc` feature PR `#71`），已于 2026-11-22 正式发布 `v1.3.1`（三平台 10 项产物、`latest.json`、`dataomni-rs/homebrew-tap` 与 `dataomni.dev` 全量上线） |
 | v1.3.4 架构稳固与安全加固 | 2026-11-28 全仓架构与安全深度审计收口：信任边界与注入封堵（`H1–H7`）、前端竞态/方言收口与后端并发阻塞修复（`H8–H13`）、纵深防线与按变化边界结构减债（`H14–H18`） | [x] `H1–H18` 三批全部收口，已于 2026-11-28 正式发布 `v1.3.4`（PR `#86` / `#87` / `#88` + tag `v1.3.4`） |
 | v1.4.0 集成库缺口收口 | 达梦改结构、Redis mTLS、OpenSearch 只读兼容、MongoDB `--jsonArray`/聚合导出/`collMod`、ES 多节点容错、兼容库冒烟稳态、Doris/StarRocks 预设、ClickHouse 非事务 CSV 追加与 Oracle TCPS/Wallet（[`rfcs/engine-gap-closure-1.4.md`](rfcs/engine-gap-closure-1.4.md)） | [x] `EG0-E2`、`EG1–EG8` 全部落地并通过全量闸门（`EG0-E1` 达梦 ODBC `EXPLAIN` 留待 `cu` 真库复测） |
+| v1.4.x 查询结果一键复制 | 结果工具栏跨页一键复制（TSV/CSV/JSON/Markdown/SQL）+ 导出弹窗补「复制到剪贴板」与大体积护栏 | [ ] `CP0–CP4` 已规划待启动 |
 | v2.0 商业企业版筹备 | 面向企业的收费版（国产信创深度包 + 云数据库企业认证包 + 私有部署团队治理控制面），私有 crate 隔离不破坏 MIT 开源主仓（[`rfcs/team-enterprise-edition.md`](rfcs/team-enterprise-edition.md)） | [ ] 架构草案已定稿（`ENT0–ENT4`），位于 `v1.4.0` 收口之后启动 |
 | 持续运维与条件项 | `V1` 跨平台实机验收、`V2` Nightly 稳态、`U3` 外部渠道与目录、`M2` 国产库、`M3` MAS 沙盒变体（`rfcs/roadmap-1.3.md` 长期跟踪项） | [-] `P4` 已清零；`M2` 已并入 `DC5–DC6` 跟踪，其余按外部触发条件推进 |
 
@@ -293,6 +294,31 @@
 
 ---
 
+## v1.4.x 体验增强：查询结果一键复制与导出弹窗剪贴板闭环（2026-12-15 立项）
+
+定位：解决「导出预览固定 3 行、超过 3 行必须落盘才能复制」与「`⌘A`/`⌘C` 仅覆盖当前页、缺常用格式」两个高频痛点；完全复用前端内存数据（`orderedSortedRows` / `visibleRows`）与 `src/utils/exportResult.ts` 既有序列化逻辑，零后端命令、零新依赖、不破坏 `fixtures/export-conformance.json` 双端契约。
+
+- [ ] CP0 大结果集剪贴板序列化耗时与体量基准实测（前置校准）
+  - 针对 `1,000 / 5,000 / 10,000` 行 × `10` 列（含长 URL、路径、多行文本、JSON 与 `NULL`）实测 `TSV` / `CSV` / `JSON` / `Markdown` / `INSERT SQL` 五种格式的序列化耗时与 UTF-8 字节膨胀倍数；
+  - 依据实测数据拍板剪贴板体积与行数护栏阈值（候选基线 `MAX_CLIPBOARD_BYTES = 5 MiB`、`MAX_CLIPBOARD_ROWS = 10_000`），结论写回本条目并作为 `CP1` 单测常量依据。
+- [ ] CP1 剪贴板导出纯函数与体量护栏（`src/utils/clipboardExport.ts` + `.test.ts`）
+  - 复用 `serializeExport` 实现 `TSV` / `CSV` / `JSON` / `INSERT SQL` 剪贴板序列化，**强制关闭 UTF-8 BOM**（`byteOrderMark: false`），避免隐形 `\uFEFF` 污染粘贴目标；
+  - 新增 `toMarkdownTable(columns, rows)`（转义 `|` 为 `\|`、归一化换行为空格、`NULL` 显式输出、JSON 压单行），不触动 `export-conformance.json`；
+  - 新增 `prepareClipboardExport(...)` 统一校验空数据、缺失 SQL 目标表名、行数上限与序列化后 UTF-8 字节上限，超限时返回结构化拒因（含真实行数与字节大小）以引导导出到文件；先红后绿补齐完整单测。
+- [ ] CP2 「导出结果」弹窗新增「复制到剪贴板」按钮（`ExportResultDialog.tsx` + `.test.tsx`）
+  - 保留 `PREVIEW_ROWS = 3`（JSON 1 行）轻量预览不退化弹窗 DOM 性能，在底部「选择位置并导出」左侧新增「复制到剪贴板」按钮；
+  - 复用当前非流式范围、选列、去重（`DISTINCT`）、格式、分隔符、NULL 写法、表头开关与 SQL 目标表配置，经 `prepareClipboardExport` 写入 `navigator.clipboard.writeText`，状态区反馈「已复制 N 行（X KB）」（截断结果明确标注已截断口径）；
+  - 切换至流式范围（「整张表」或截断后的「完整结果」）时禁用按钮并附说明；一次性覆盖 `QueryResultScrollTable`、`TableDataViewer` 与 `LocalAnalyticsDialog` 三处入口，补齐单测与双语 `i18n` 文案。
+- [ ] CP3 查询结果与表数据工具栏新增「复制」快捷分割按钮（`QueryResultScrollTable.tsx` + `TableDataViewer.tsx`）
+  - 在 `QueryResultScrollTable` 工具栏「导出」按钮紧左侧新增「复制」分割按钮：主点击一键复制**全部已查出结果**（`orderedSortedRows`，含列名 TSV，跨分页且尊重客户端筛选、排序与列顺序），原地短暂显示「已复制 N 行」反馈；
+  - 旁侧下拉 `▾` 一键按格式复制全部结果：`TSV（含列名）`、`CSV（含列名）`、`JSON`、`Markdown 表格`，以及可识别表名时的 `INSERT SQL`；
+  - 在 `TableDataViewer` 工具栏同位置同步增加「复制」分割按钮，范围严格限定为**当前页可见列**（`visibleColumnNames` / `visibleRows`）并显式注明「当前页 N 行」；补齐两组件回归单测与 `i18n/catalog.test.ts` 占位符门禁。
+- [ ] CP4 实机渲染核验与全量质量闸门验收
+  - 实际启动渲染并在常规宽度与半屏窄屏、深浅色主题下核验工具栏不折行不遮挡、下拉菜单边界定位、`ExportResultDialog` 底部按钮对齐、截断/超限提示及零字面 `{count}` 占位符；
+  - 运行 `bun run lint`、`bun run typecheck`、`bun run test` 全绿后收口。
+
+---
+
 ## v2.0 商业企业版 / Team 收费版规划（[`rfcs/team-enterprise-edition.md`](rfcs/team-enterprise-edition.md)，位于 `v1.4.0` 之后）
 
 定位：面向企业的收费版本（聚焦**国产信创数据库 + 云数据库企业认证 + 私有部署团队治理与审计**）；**严禁在开源 MIT 主仓开长期分支或引入云账号/遥测**，商业能力统一通过独立私有仓库/crate + Cargo feature 与独立控制面服务接入。
@@ -320,6 +346,9 @@
 - **按行数盲拆高内聚大文件**（`schema_metadata.rs` / `explain.rs` / 各独立引擎文件 / `ConnectionForm.tsx` 等大弹窗，v1.3.3 审计确认不做）：重估条件：某文件在连续 30 次提交中因两个互不相干的功能方向产生合并冲突 ≥ 3 次时。
 - **替换 Zustand / 重写 Feature 门禁 / 改动现有 5 处 `unsafe`**（v1.3.3 审计确认不做）：311 处订阅 0 裸调用、uninhabited enum 零成本、`unsafe` 均有充分 `SAFETY` 约束；重估条件：`cargo clippy` / Miri 或新增平台目标暴露真实违例时。
 - **对话框返回路径的会话级路径令牌（dialog-brokered path token）**（`H5` 完成统一 `path_guard` 后作为下一档可选加固保留）：重估条件：需要进一步把渲染层受损面收紧到「零任意路径读写」或引入用户脚本/插件能力时。
+- **导出弹窗预览框展开渲染全部行**（`CP0–CP4` 确认不做）：预览区含 `<HighlightedCode>` 语法高亮，全量渲染会让 DOM 节点暴增并拖慢大结果弹窗，搬运全量数据的职责由「复制到剪贴板」承担；重估条件：改用无高亮虚拟视口且实测 1,000 行渲染耗时 `< 50ms`，同时存在明确无法靠「复制到剪贴板」满足的弹窗内逐行审阅需求时。
+- **流式查库直写系统剪贴板（整张表 / 截断后的完整查询）**（`CP0–CP4` 确认不做）：整表体量无界，硬塞系统剪贴板易触发 OOM 或粘贴板卡死；重估条件：收到明确反馈需要免落盘搬运超出剪贴板护栏的数据且完成三平台剪贴板大文本极限实测时。
+- **引入 Rust 原生剪贴板插件或新 IPC 命令**（`CP0–CP4` 确认不做）：全仓库 20+ 处已统一走 `navigator.clipboard.writeText` 且数据已在前端内存；重估条件：在 macOS / Windows / Linux 打包版上出现可稳定复现的 `navigator.clipboard.writeText` 权限/失焦失败案例时。
 
 ### 方言、工作区与编辑器长尾重估门（触发条件均为「收到真实用户反馈」）
 
