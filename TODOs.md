@@ -30,7 +30,7 @@
 | v1.3.1 缺口收口与国产库 | openGauss SM3、无前缀裸列补全、Redis Sentinel 多哨兵/`READONLY` 切主、OceanBase 表达式默认值、KingbaseES、活跃会话与锁等待面板、达梦 DM8（[`rfcs/driver-and-gap-closure.md`](rfcs/driver-and-gap-closure.md)） | [x] `DC0–DC7` 全部合并（`DC0–DC4` + `DC6` PR `#69`、`DC7` PR `#70`、`DC5` 达梦 DM8 `odbc` feature PR `#71`），已于 2026-11-22 正式发布 `v1.3.1`（三平台 10 项产物、`latest.json`、`dataomni-rs/homebrew-tap` 与 `dataomni.dev` 全量上线） |
 | v1.3.4 架构稳固与安全加固 | 2026-11-28 全仓架构与安全深度审计收口：信任边界与注入封堵（`H1–H7`）、前端竞态/方言收口与后端并发阻塞修复（`H8–H13`）、纵深防线与按变化边界结构减债（`H14–H18`） | [x] `H1–H18` 三批全部收口，已于 2026-11-28 正式发布 `v1.3.4`（PR `#86` / `#87` / `#88` + tag `v1.3.4`） |
 | v1.4.0 集成库缺口收口 | 达梦改结构、Redis mTLS、OpenSearch 只读兼容、MongoDB `--jsonArray`/聚合导出/`collMod`、ES 多节点容错、兼容库冒烟稳态、Doris/StarRocks 预设、ClickHouse 非事务 CSV 追加与 Oracle TCPS/Wallet（[`rfcs/engine-gap-closure-1.4.md`](rfcs/engine-gap-closure-1.4.md)） | [x] `EG0-E2`、`EG1–EG8` 全部落地并通过全量闸门（`EG0-E1` 达梦 ODBC `EXPLAIN` 留待 `cu` 真库复测） |
-| v1.4.x 查询结果一键复制 | 结果工具栏跨页一键复制（TSV/CSV/JSON/Markdown/SQL）+ 导出弹窗补「复制到剪贴板」与大体积护栏 | [-] `CP0` 已完成，推进 `CP1–CP4` |
+| v1.4.x 查询结果一键复制 | 结果工具栏跨页一键复制（TSV/CSV/JSON/Markdown/SQL）+ 导出弹窗补「复制到剪贴板」与大体积护栏 | [x] `CP0–CP4` 全部落地并通过实机渲染与全量前端闸门（225 文件 2,544 测试全绿） |
 | v2.0 商业企业版筹备 | 面向企业的收费版（国产信创深度包 + 云数据库企业认证包 + 私有部署团队治理控制面），私有 crate 隔离不破坏 MIT 开源主仓（[`rfcs/team-enterprise-edition.md`](rfcs/team-enterprise-edition.md)） | [ ] 架构草案已定稿（`ENT0–ENT4`），位于 `v1.4.0` 收口之后启动 |
 | 持续运维与条件项 | `V1` 跨平台实机验收、`V2` Nightly 稳态、`U3` 外部渠道与目录、`M2` 国产库、`M3` MAS 沙盒变体（`rfcs/roadmap-1.3.md` 长期跟踪项） | [-] `P4` 已清零；`M2` 已并入 `DC5–DC6` 跟踪，其余按外部触发条件推进 |
 
@@ -303,21 +303,21 @@
   - 宽表耗时与体量（中位数）：`1,000` 行 `0.79–2.25ms`（`0.44–0.69 MiB`）、`5,000` 行 `3.48–7.01ms`（`2.20–3.47 MiB`）、`10,000` 行 `6.79–13.02ms`（TSV/CSV `4.41 MiB`、Markdown `4.43 MiB`、SQL INSERT `6.34 MiB`、JSON `6.95 MiB`，较 TSV 膨胀 `1.00×–1.58×`）；
   - 窄表 10,000 行膨胀倍数：TSV `0.64 MiB`、SQL INSERT `2.22 MiB`（`3.48×`）、JSON `2.40 MiB`（`3.77×`）；
   - 拍板护栏常量：`MAX_CLIPBOARD_ROWS = 10_000`（先判行数防大结果空耗 CPU，序列化耗时 `< 15ms`，覆盖默认 `1,000` 行上限 10 倍）与 `MAX_CLIPBOARD_BYTES = 5 * 1024 * 1024`（`5 MiB`，放行 1 万行常规 TSV/CSV/Markdown 及窄表全格式，同时拦截膨胀至 6–7 MiB 的宽表 JSON/SQL 与超大 BLOB，引导导出文件）。
-- [ ] CP1 剪贴板导出纯函数与体量护栏（`src/utils/clipboardExport.ts` + `.test.ts`）
+- [x] CP1 剪贴板导出纯函数与体量护栏（`b46eeef`，`clipboardExport.test.ts` 13/13 + `exportResult.test.ts` 33/33 + `tsc`/`eslint` 全绿）
   - 复用 `serializeExport` 实现 `TSV` / `CSV` / `JSON` / `INSERT SQL` 剪贴板序列化，**强制关闭 UTF-8 BOM**（`byteOrderMark: false`），避免隐形 `\uFEFF` 污染粘贴目标；
   - 新增 `toMarkdownTable(columns, rows)`（转义 `|` 为 `\|`、归一化换行为空格、`NULL` 显式输出、JSON 压单行），不触动 `export-conformance.json`；
   - 新增 `prepareClipboardExport(...)` 统一校验空数据、缺失 SQL 目标表名、行数上限与序列化后 UTF-8 字节上限，超限时返回结构化拒因（含真实行数与字节大小）以引导导出到文件；先红后绿补齐完整单测。
-- [ ] CP2 「导出结果」弹窗新增「复制到剪贴板」按钮（`ExportResultDialog.tsx` + `.test.tsx`）
+- [x] CP2 「导出结果」弹窗新增「复制到剪贴板」按钮（`c117940`，`ExportResultDialog.test.tsx` 5/5 + `catalog.test.ts` 20/20 + `tsc`/`eslint` 全绿）
   - 保留 `PREVIEW_ROWS = 3`（JSON 1 行）轻量预览不退化弹窗 DOM 性能，在底部「选择位置并导出」左侧新增「复制到剪贴板」按钮；
   - 复用当前非流式范围、选列、去重（`DISTINCT`）、格式、分隔符、NULL 写法、表头开关与 SQL 目标表配置，经 `prepareClipboardExport` 写入 `navigator.clipboard.writeText`，状态区反馈「已复制 N 行（X KB）」（截断结果明确标注已截断口径）；
   - 切换至流式范围（「整张表」或截断后的「完整结果」）时禁用按钮并附说明；一次性覆盖 `QueryResultScrollTable`、`TableDataViewer` 与 `LocalAnalyticsDialog` 三处入口，补齐单测与双语 `i18n` 文案。
-- [ ] CP3 查询结果与表数据工具栏新增「复制」快捷分割按钮（`QueryResultScrollTable.tsx` + `TableDataViewer.tsx`）
-  - 在 `QueryResultScrollTable` 工具栏「导出」按钮紧左侧新增「复制」分割按钮：主点击一键复制**全部已查出结果**（`orderedSortedRows`，含列名 TSV，跨分页且尊重客户端筛选、排序与列顺序），原地短暂显示「已复制 N 行」反馈；
-  - 旁侧下拉 `▾` 一键按格式复制全部结果：`TSV（含列名）`、`CSV（含列名）`、`JSON`、`Markdown 表格`，以及可识别表名时的 `INSERT SQL`；
+- [x] CP3 查询结果与表数据工具栏新增「复制」快捷分割按钮（`d3f43d3`，`QueryResultScrollTable.test.tsx` 14/14 + `TableDataViewer.test.tsx` 17/17 + `catalog.test.ts` 20/20 + `tsc`/`eslint` 全绿）
+  - 在 `QueryResultScrollTable` 工具栏「导出」按钮紧左侧新增「复制」分割按钮（共享组件 `ResultCopyButton`，Portal + 视口边界夹紧防 `overflow-clip` 裁切）：主点击一键复制**全部已查出结果**（`orderedSortedRows`，含列名 TSV，跨分页且尊重客户端筛选、排序与列顺序），原地短暂显示「已复制 N 行」反馈；
+  - 旁侧下拉 `▾` 一键按格式复制全部结果：`TSV（含列名）`、`CSV（含列名）`、`JSON`、`Markdown 表格`，以及可识别表名时的 `INSERT SQL`（支持方向键、`Home`/`End`、`Esc` 回焦键盘导航）；
   - 在 `TableDataViewer` 工具栏同位置同步增加「复制」分割按钮，范围严格限定为**当前页可见列**（`visibleColumnNames` / `visibleRows`）并显式注明「当前页 N 行」；补齐两组件回归单测与 `i18n/catalog.test.ts` 占位符门禁。
-- [ ] CP4 实机渲染核验与全量质量闸门验收
-  - 实际启动渲染并在常规宽度与半屏窄屏、深浅色主题下核验工具栏不折行不遮挡、下拉菜单边界定位、`ExportResultDialog` 底部按钮对齐、截断/超限提示及零字面 `{count}` 占位符；
-  - 运行 `bun run lint`、`bun run typecheck`、`bun run test` 全绿后收口。
+- [x] CP4 实机渲染核验与全量质量闸门验收（`4c1678d`，Playwright 实机渲染核验 + `bun run lint` / `bun run typecheck` / `bun run test` 225/225 文件 2,544/2,544 用例全绿）
+  - 启动真实 Vite 渲染并在 Playwright Chromium 中覆盖常规宽屏（`1280×860`）与半屏窄屏（`760×860`）、浅色/深色主题、中英双语、底部贴边菜单自动向上翻转、`ExportResultDialog` 复制反馈与流式范围禁用态及 10,001 行超限横幅，确认零字面 `{count}` 占位符；
+  - 实机核验直接抓出两处单测未覆盖的真实界面缺陷并立即修复并复验：（1）`760px` 半屏窄宽下 `QueryResultScrollTable` 头部耗时文字与按钮重叠，改为 `flex-wrap` + `min-w-[12rem] overflow-hidden` 后宽屏保单排、窄屏整块折行不压字；（2）非点击路径打开弹窗时复制菜单残留于弹窗之上，降为 `z-40` 并监听外部 `focusin` 自动关闭。
 
 ---
 
