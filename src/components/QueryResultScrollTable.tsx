@@ -70,6 +70,7 @@ import { GridRowInspector } from './GridRowInspector';
 import { supportsFeature } from '../contracts/databaseSupport';
 import { useLanguageStore } from '../stores/languageStore';
 import { ExportResultDialog, type ExportScope } from './ExportResultDialog';
+import { ResultCopyButton } from './ResultCopyButton';
 import { ResultChartDialog } from './ResultChartDialog';
 import { DataProfileDialog, type DataProfileSource } from './DataProfileDialog';
 import { LocalAnalyticsDialog, type LocalAnalyticsSource } from './LocalAnalyticsDialog';
@@ -168,6 +169,7 @@ export const QueryResultScrollTable: React.FC<QueryResultScrollTableProps> = ({
   const [committing, setCommitting] = useState(false);
   const [commitFailure, setCommitFailure] = useState<CommitFailure | null>(null);
   const [commitError, setCommitError] = useState<string | null>(null);
+  const [bulkCopyError, setBulkCopyError] = useState<string | null>(null);
   
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   /** 表格本身的高度。量它而不是量滚动容器的 scrollHeight——后者会被我们
@@ -196,6 +198,7 @@ export const QueryResultScrollTable: React.FC<QueryResultScrollTableProps> = ({
     setShowChanges(false);
     setCommitFailure(null);
     setCommitError(null);
+    setBulkCopyError(null);
   }, [statementId, result]);
 
   const rawTotalRows = result.rows.length;
@@ -672,14 +675,26 @@ export const QueryResultScrollTable: React.FC<QueryResultScrollTableProps> = ({
   const copyHint = t('result.copyHint', { shortcut: formatShortcut(SHORTCUTS.copySelection) });
   // DDL / DML 没有格子：复制提示、图表、导出都无从说起
   const returnsRows = result.columns.length > 0;
+  const copySqlContext = useMemo(
+    () => (editability?.editable
+      ? {
+        tableName: editability.table,
+        dialect,
+        computedColumns: computedColumnNames(result.tableColumns ?? []),
+        identityColumns: alwaysIdentityColumnNames(result.tableColumns ?? []),
+        sequenceColumns: sequenceColumnNames(result.tableColumns ?? [])
+      }
+      : undefined),
+    [dialect, editability, result.tableColumns]
+  );
 
   return (
     <div className="border rounded-panel overflow-clip bg-surface relative">
       {/* 头部信息栏 */}
-      <div className="px-4 py-3 bg-surface-sunken border-b flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b bg-surface-sunken px-4 py-3">
         {/* 窄窗口（半屏笔记本）里：行数、耗时这类事实不许折行，提示文字截成一行、
-            全文放 title，按钮组不让位——此前「3 rows」折成两行、复制提示折成五行 */}
-        <div className="mr-4 flex min-w-0 flex-1 items-center gap-4 text-sm text-fg-muted">
+            全文放 title；放不下整排按钮时让按钮组整块折到下一行，不压住耗时文字 */}
+        <div className="flex min-w-[12rem] flex-1 items-center gap-4 overflow-hidden text-sm text-fg-muted">
           {label && <span className="shrink-0 whitespace-nowrap font-medium text-fg">{label}</span>}
           {/* 返回行的语句说行数，不返回的说影响了几行——此前两句一起印，SELECT 上
               「影响行数」就是行数本身（前端拿 rows.length 填的），DML 上「0 行」是噪音 */}
@@ -716,7 +731,7 @@ export const QueryResultScrollTable: React.FC<QueryResultScrollTableProps> = ({
           {returnsRows && <span className="min-w-0 truncate text-fg-subtle" title={copyHint}>{copyHint}</span>}
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">
           {canEdit && (
             <button
               onClick={showAddRowForm}
@@ -769,6 +784,23 @@ export const QueryResultScrollTable: React.FC<QueryResultScrollTableProps> = ({
                 <BarChart3 size={14} />
                 <span>{t('result.chart')}</span>
               </button>
+              <ResultCopyButton
+                columns={orderedColumns}
+                rows={orderedSortedRows}
+                disabled={totalRows === 0}
+                primaryTitle={
+                  result.truncated
+                    ? t('result.copyAllTruncatedTitle', { count: orderedSortedRows.length })
+                    : t('result.copyAllTitle', { count: orderedSortedRows.length })
+                }
+                scopeLabel={
+                  result.truncated
+                    ? t('result.copyScopeTruncated', { count: orderedSortedRows.length })
+                    : t('result.copyScopeAll', { count: orderedSortedRows.length })
+                }
+                sqlContext={copySqlContext}
+                onError={setBulkCopyError}
+              />
               <button
                 onClick={() => setExportIntent({})}
                 disabled={totalRows === 0}
@@ -861,6 +893,23 @@ export const QueryResultScrollTable: React.FC<QueryResultScrollTableProps> = ({
       {cells.copyError && (
         <div className="border-b border-danger-line bg-danger-soft px-3 py-1.5 text-xs text-danger">
           {t('result.copyFailed', { reason: cells.copyError })}
+        </div>
+      )}
+
+      {bulkCopyError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-2 border-b border-danger-line bg-danger-soft px-3 py-1.5 text-xs text-danger"
+        >
+          <span>{bulkCopyError}</span>
+          <button
+            type="button"
+            onClick={() => setBulkCopyError(null)}
+            className="shrink-0 text-danger/70 hover:text-danger"
+            aria-label={t('common.close')}
+          >
+            <X size={12} aria-hidden="true" />
+          </button>
         </div>
       )}
 
@@ -1040,6 +1089,7 @@ export const QueryResultScrollTable: React.FC<QueryResultScrollTableProps> = ({
                     </div>
                     <ColumnResizeHandle
                       active={resizingIndex === origIndex}
+                      edge={!canEdit && displayIndex === normalizedColumnOrder.length - 1 ? 'inside' : 'center'}
                       onPointerDown={(event) => startResize(origIndex, event)}
                       onDoubleClick={() => autoFitColumn(origIndex)}
                     />

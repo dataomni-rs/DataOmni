@@ -458,3 +458,218 @@ describe('单列复制与单列导出', () => {
     expect(container.textContent).not.toContain('Stage insert');
   });
 });
+
+describe('结果工具栏一键复制（CP3）', () => {
+  const writeText = vi.fn();
+
+  beforeEach(() => {
+    writeText.mockReset();
+    writeText.mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText }
+    });
+  });
+
+  const buttonByText = (text: string) => {
+    const found = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.trim() === text);
+    if (!found) {
+      throw new Error(`找不到按钮「${text}」`);
+    }
+    return found;
+  };
+
+  const openCopyMenu = async () => {
+    const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="More copy formats"]');
+    if (!trigger) {
+      throw new Error('找不到「More copy formats」下拉按钮');
+    }
+    await act(async () => {
+      trigger.click();
+    });
+    const menu = document.querySelector<HTMLElement>('[role="menu"]');
+    if (!menu) {
+      throw new Error('下拉菜单未打开');
+    }
+    return menu;
+  };
+
+  it('跨分页一键复制全部已查出结果（30 行 > 默认每页 25 行），并尊重客户端排序', async () => {
+    const rows = Array.from({ length: 30 }, (_, index) => [index + 1, `user_${index + 1}`]);
+    await render({
+      columns: ['id', 'name'],
+      rows,
+      affected_rows: 30,
+      execution_time: 12
+    });
+
+    // 当前第 1 页只画 25 行
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(25);
+
+    await act(async () => {
+      buttonByText('Copy').click();
+    });
+
+    expect(writeText).toHaveBeenCalledTimes(1);
+    const copied = writeText.mock.calls[0][0] as string;
+    const lines = copied.split('\n');
+    expect(lines).toHaveLength(31);
+    expect(lines[0]).toBe('id\tname');
+    expect(lines[1]).toBe('1\tuser_1');
+    expect(lines[30]).toBe('30\tuser_30');
+    expect(container.textContent).toContain('Copied 30 rows');
+
+    // 点列头排序按钮两次（升序 -> 降序），再复制验证次序跟随排序
+    const idSortBtn = container.querySelector<HTMLButtonElement>('thead th[data-col-orig-index="0"] button');
+    if (!idSortBtn) throw new Error('找不到 id 列头排序按钮');
+    await act(async () => {
+      idSortBtn.click();
+    });
+    await act(async () => {
+      idSortBtn.click();
+    });
+
+    await act(async () => {
+      const copyBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
+        .find((button) => button.textContent?.trim() === 'Copy' || button.textContent?.trim().startsWith('Copied '));
+      copyBtn?.click();
+    });
+
+    const sortedLines = (writeText.mock.calls[1][0] as string).split('\n');
+    expect(sortedLines[1]).toBe('30\tuser_30');
+    expect(sortedLines[30]).toBe('1\tuser_1');
+  });
+
+  it('下拉菜单支持 JSON / Markdown / INSERT SQL，且无法识别来源表时隐藏 INSERT SQL', async () => {
+    await render({
+      columns: ['id', 'name'],
+      rows: [[1, 'ada'], [2, 'bob|jr']],
+      affected_rows: 2,
+      execution_time: 4,
+      editability: { editable: true, schema: null, table: 'users', keyColumns: ['id'] },
+      tableColumns: [
+        { name: 'id', data_type: 'int', is_nullable: false, is_primary_key: true },
+        { name: 'name', data_type: 'varchar', is_nullable: false, is_primary_key: false }
+      ]
+    });
+
+    let menu = await openCopyMenu();
+    expect(menu.textContent).toContain('Copy all 2 rows');
+    const items = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+      .map((btn) => btn.textContent?.trim());
+    expect(items).toEqual(['TSV (with headers)', 'CSV (with headers)', 'JSON', 'Markdown table', 'INSERT SQL']);
+
+    await act(async () => {
+      [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+        .find((btn) => btn.textContent?.trim() === 'JSON')?.click();
+    });
+    expect(JSON.parse(writeText.mock.calls[0][0] as string)).toEqual([
+      { id: 1, name: 'ada' },
+      { id: 2, name: 'bob|jr' }
+    ]);
+
+    menu = await openCopyMenu();
+    await act(async () => {
+      [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+        .find((btn) => btn.textContent?.trim() === 'Markdown table')?.click();
+    });
+    expect(writeText.mock.calls[1][0]).toBe(
+      '| id | name |\n| --- | --- |\n| 1 | ada |\n| 2 | bob\\|jr |'
+    );
+
+    menu = await openCopyMenu();
+    await act(async () => {
+      [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+        .find((btn) => btn.textContent?.trim() === 'INSERT SQL')?.click();
+    });
+    expect(writeText.mock.calls[2][0] as string).toContain('INSERT INTO');
+    expect(writeText.mock.calls[2][0] as string).toContain('users');
+
+    // 复杂只读查询无法识别单表，不提供 INSERT SQL
+    await render({
+      columns: ['id', 'name'],
+      rows: [[1, 'ada']],
+      affected_rows: 1,
+      execution_time: 4,
+      editability: { editable: false, reason: 'complex-query' }
+    });
+    menu = await openCopyMenu();
+    const readOnlyItems = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+      .map((btn) => btn.textContent?.trim());
+    expect(readOnlyItems).not.toContain('INSERT SQL');
+
+    // Esc 关闭下拉菜单并将焦点交回触发按钮
+    await act(async () => {
+      menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="More copy formats"]');
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('超过 10,000 行上限时拦截并展示错误横幅，不写入剪贴板', async () => {
+    const oversized = Array.from({ length: 10_001 }, (_, i) => [i]);
+    await render({
+      columns: ['id'],
+      rows: oversized,
+      affected_rows: 10_001,
+      execution_time: 20
+    });
+
+    await act(async () => {
+      buttonByText('Copy').click();
+    });
+
+    expect(writeText).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('exceeds the');
+  });
+
+  it('列宽可自由拖动与双击展开长字段，且不触发列重排或尾列越界', async () => {
+    const longUrl = 'https://t.weviva.com.cn:14021/weviva-app/profile/upload/2026/12/15/long-photo-asset.jpg';
+    await render({
+      columns: ['user_id', 'file_url', 'file_path'],
+      rows: [['52bcfb965db69212166dae7b9919b123', longUrl, '/home/appuser/deploy/profile/upload/2026/a.jpg']],
+      affected_rows: 1,
+      execution_time: 8,
+      editability: { editable: false, reason: 'complex-query' }
+    });
+
+    const cols = () => [...container.querySelectorAll<HTMLTableColElement>('colgroup col')];
+    const handles = container.querySelectorAll<HTMLElement>('thead [role="separator"]');
+    expect(handles.length).toBe(3);
+
+    // 只读结果最后一列的把手贴内侧，避免向右探出表格右边界
+    expect(handles[0].className).toContain('translate-x-1/2');
+    expect(handles[2].className).not.toContain('translate-x-1/2');
+
+    // 拖动第 2 列（file_url）变宽 240px，列顺序不被误改成重排
+    const initialUrlWidth = Number.parseInt(cols()[1].style.width, 10);
+    expect(initialUrlWidth).toBe(360);
+    const EventCtor = typeof PointerEvent === 'function' ? PointerEvent : MouseEvent;
+
+    await act(async () => {
+      handles[1].dispatchEvent(new EventCtor('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 400 }));
+      handles[1].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, clientX: 400 }));
+      window.dispatchEvent(new EventCtor('pointermove', { bubbles: true, clientX: 640 }));
+      window.dispatchEvent(new EventCtor('pointerup', { bubbles: true, clientX: 640 }));
+    });
+
+    expect(Number.parseInt(cols()[1].style.width, 10)).toBe(initialUrlWidth + 240);
+    const colOrder = [...container.querySelectorAll<HTMLTableCellElement>('thead th[data-col-orig-index]')]
+      .map((th) => th.dataset.colOrigIndex);
+    expect(colOrder).toEqual(['0', '1', '2']);
+
+    // 双击被截断的长列（file_url）展开至完整内容宽，再双击恢复 360px
+    await act(async () => {
+      handles[1].dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+    });
+    const autoExpanded = Number.parseInt(cols()[1].style.width, 10);
+    expect(autoExpanded).toBeGreaterThan(360);
+
+    await act(async () => {
+      handles[1].dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+    });
+    expect(Number.parseInt(cols()[1].style.width, 10)).toBe(360);
+  });
+});

@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   clampColumnWidth,
+  columnWidthKeys,
   displayWidthInChars,
   editColumnWidth,
   EDIT_CONTROLS_WIDTH,
   headerBadgeWidth,
+  measureAutoFitColumnWidth,
   measureColumnAlignments,
   measureColumnWidths,
+  nextAutoFitWidth,
   toPositionalRows
 } from './columnWidths';
 
@@ -255,5 +258,42 @@ describe('表头占位', () => {
       headerExtra: 30
     });
     expect(width).toBe(200);
+  });
+});
+
+describe('列宽键去重与双击自适应内容', () => {
+  it('唯一列名原样作为键，同名列按下标序号区分', () => {
+    expect(columnWidthKeys(['user_id', 'file_url', 'file_path'])).toEqual([
+      'user_id',
+      'file_url',
+      'file_path'
+    ]);
+    expect(columnWidthKeys(['id', 'name', 'id', 'id'])).toEqual([
+      'id#0',
+      'name',
+      'id#1',
+      'id#2'
+    ]);
+  });
+
+  it('measureAutoFitColumnWidth 不受默认 360px 估算上限截断，能按长内容展开', () => {
+    const longUrl = 'https://t.weviva.com.cn:14021/weviva-app/profile/upload/2026/12/15/example-very-long-file-name.png';
+    const [defaultWidth] = measureColumnWidths(['file_url'], [[longUrl]]);
+    const fullFit = measureAutoFitColumnWidth('file_url', [[longUrl]], 0, { maxWidth: 2400 });
+    expect(defaultWidth).toBe(360);
+    expect(fullFit).toBeGreaterThan(defaultWidth);
+    expect(fullFit).toBeLessThanOrEqual(2400);
+  });
+
+  it('nextAutoFitWidth 在长列上按「展开至全内容 ↔ 恢复默认」切换，短列恢复默认', () => {
+    // 截断的长列（默认 360，全内容 720）：首次双击展开至 720，再次双击恢复默认（null）
+    expect(nextAutoFitWidth({ currentWidth: 360, defaultWidth: 360, fullFitWidth: 720, hasOverride: false })).toBe(720);
+    expect(nextAutoFitWidth({ currentWidth: 720, defaultWidth: 360, fullFitWidth: 720, hasOverride: true })).toBeNull();
+    // 长列被手动拉窄或拉过宽：双击对齐到全内容 720
+    expect(nextAutoFitWidth({ currentWidth: 150, defaultWidth: 360, fullFitWidth: 720, hasOverride: true })).toBe(720);
+    expect(nextAutoFitWidth({ currentWidth: 1400, defaultWidth: 360, fullFitWidth: 720, hasOverride: true })).toBe(720);
+    // 普通短列（默认 180 == 全内容 180）：未拖动时不变（undefined），拖动过则恢复默认（null）
+    expect(nextAutoFitWidth({ currentWidth: 180, defaultWidth: 180, fullFitWidth: 180, hasOverride: false })).toBeUndefined();
+    expect(nextAutoFitWidth({ currentWidth: 420, defaultWidth: 180, fullFitWidth: 180, hasOverride: true })).toBeNull();
   });
 });

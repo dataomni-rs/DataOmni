@@ -609,3 +609,118 @@ describe('TableDataViewer（单列复制与单列导出）', () => {
     expect(resetCols).toEqual(['0', '1', '2']);
   });
 });
+
+describe('TableDataViewer（工具栏复制当前页，CP3）', () => {
+  const writeText = vi.fn();
+
+  beforeEach(() => {
+    writeText.mockReset();
+    writeText.mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText }
+    });
+    readQuery.mockImplementation(async (sql: string) => (
+      sql.startsWith('SELECT COUNT(*)')
+        ? [{ total: 50 }]
+        : [
+          { id: 1, fs: { type: 'binary', value: 'ff000102' }, note: 'alpha' },
+          { id: 2, fs: { type: 'binary', value: '00aa' }, note: 'beta' }
+        ]
+    ));
+  });
+
+  it('一键复制当前页可见列并显式注明「当前页」，下拉支持 Markdown 与 INSERT SQL', async () => {
+    await act(async () => {
+      root.render(<TableDataViewer connection={connection} tableName="t" schema="db" initialTab="data" />);
+    });
+
+    const copyBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.trim() === 'Copy');
+    if (!copyBtn) throw new Error('找不到 Copy 按钮');
+
+    await act(async () => {
+      copyBtn.click();
+    });
+
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(writeText.mock.calls[0][0]).toBe('id\tfs\tnote\n1\t0xff000102\talpha\n2\t0x00aa\tbeta');
+    expect(container.textContent).toContain('Copied 2 rows (page)');
+
+    const moreBtn = container.querySelector<HTMLButtonElement>('button[aria-label="More copy formats"]');
+    if (!moreBtn) throw new Error('找不到 More copy formats 按钮');
+    await act(async () => {
+      moreBtn.click();
+    });
+
+    const menu = document.querySelector<HTMLElement>('[role="menu"]');
+    if (!menu) throw new Error('复制菜单未打开');
+    expect(menu.textContent).toContain('Copy current page (2 rows, visible columns)');
+
+    const items = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+      .map((btn) => btn.textContent?.trim());
+    expect(items).toEqual(['TSV (with headers)', 'CSV (with headers)', 'JSON', 'Markdown table', 'INSERT SQL']);
+
+    await act(async () => {
+      [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+        .find((btn) => btn.textContent?.trim() === 'Markdown table')?.click();
+    });
+    expect(writeText.mock.calls[1][0]).toBe(
+      '| id | fs | note |\n| --- | --- | --- |\n| 1 | 0xff000102 | alpha |\n| 2 | 0x00aa | beta |'
+    );
+  });
+
+  it('表数据网格支持拖动调宽与双击展开，且冻结列 z-index 递减不遮挡前序拖动把手', async () => {
+    const longNote = 'https://t.weviva.com.cn:14021/weviva-app/profile/upload/2026/12/15/table-data-long-value.png';
+    readQuery.mockImplementation(async (sql: string) => (
+      sql.startsWith('SELECT COUNT(*)')
+        ? [{ total: 1 }]
+        : [{ id: 1, fs: { type: 'binary', value: 'ff00' }, note: longNote }]
+    ));
+
+    await act(async () => {
+      root.render(<TableDataViewer connection={connection} tableName="t" schema="db" initialTab="data" />);
+    });
+
+    const cols = () => [...container.querySelectorAll<HTMLTableColElement>('colgroup col')];
+    const handles = container.querySelectorAll<HTMLElement>('thead [role="separator"]');
+    expect(handles.length).toBe(3);
+
+    // 拖动 note 列增宽 260px
+    const initialNoteWidth = Number.parseInt(cols()[2].style.width, 10);
+    expect(initialNoteWidth).toBe(360);
+    const EventCtor = typeof PointerEvent === 'function' ? PointerEvent : MouseEvent;
+    await act(async () => {
+      handles[2].dispatchEvent(new EventCtor('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 300 }));
+      window.dispatchEvent(new EventCtor('pointermove', { bubbles: true, clientX: 560 }));
+      window.dispatchEvent(new EventCtor('pointerup', { bubbles: true, clientX: 560 }));
+    });
+    expect(Number.parseInt(cols()[2].style.width, 10)).toBe(initialNoteWidth + 260);
+
+    // 双击对齐到完整内容宽
+    await act(async () => {
+      handles[2].dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+    });
+    expect(Number.parseInt(cols()[2].style.width, 10)).toBeGreaterThan(360);
+
+    // 冻结前 2 列后，第 0 列 th 的 z-index 必须大于第 1 列，保证拖动把手不被相邻冻结列盖住
+    const columnsButton = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('Columns'));
+    if (!columnsButton) throw new Error('找不到 Columns 按钮');
+    await act(async () => {
+      columnsButton.click();
+    });
+    const freeze2 = [...document.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.trim() === '2 columns');
+    if (!freeze2) throw new Error('找不到 2 columns 冻结选项');
+    await act(async () => {
+      freeze2.click();
+    });
+
+    const headers = [...container.querySelectorAll<HTMLTableCellElement>('thead th[data-col-orig-index]')];
+    const z0 = Number(headers[0].style.zIndex);
+    const z1 = Number(headers[1].style.zIndex);
+    expect(z0).toBeGreaterThan(z1);
+    expect(z1).toBeGreaterThanOrEqual(30);
+  });
+});

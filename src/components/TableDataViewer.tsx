@@ -73,6 +73,7 @@ import { columnEditorKind } from '../utils/columnEditors';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 import { ColumnResizeHandle } from './ColumnResizeHandle';
 import { ExportResultDialog, type ExportScope } from './ExportResultDialog';
+import { ResultCopyButton } from './ResultCopyButton';
 import { ResultChartDialog } from './ResultChartDialog';
 import {
   DataProfileDialog,
@@ -243,6 +244,7 @@ export default function TableDataViewer({
   const [showFindBar, setShowFindBar] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [activeMatchIndex, setActiveMatchIndex] = useState(0);
+  const [bulkCopyError, setBulkCopyError] = useState<string | null>(null);
   const [inspectorState, setInspectorState] = useState<
     | { mode: 'single'; rowIndex: number }
     | { mode: 'compare'; rowA: number; rowB: number }
@@ -1070,6 +1072,19 @@ export default function TableDataViewer({
     onFind: () => setShowFindBar(true),
     onFillDown: () => applyBatchFillRef.current('fill-down')
   });
+  useEffect(() => {
+    setBulkCopyError(null);
+  }, [datasetKey]);
+  const copySqlContext = useMemo(
+    () => ({
+      tableName,
+      dialect,
+      computedColumns: computedColumnNames(tableSchema?.columns ?? []),
+      identityColumns: alwaysIdentityColumnNames(tableSchema?.columns ?? []),
+      sequenceColumns: sequenceColumnNames(tableSchema?.columns ?? [])
+    }),
+    [dialect, tableName, tableSchema?.columns]
+  );
   const selectionSummary = useMemo(
     () => summarizeSelection(visibleRows, cells.selection),
     [visibleRows, cells.selection]
@@ -1929,6 +1944,17 @@ export default function TableDataViewer({
                       <span>{t('result.chart')}</span>
                     </button>
 
+                    <ResultCopyButton
+                      columns={visibleColumnNames}
+                      rows={visibleRows}
+                      disabled={tableData.length === 0 || visibleColumnNames.length === 0}
+                      primaryTitle={t('result.copyCurrentPageTitle', { count: visibleRows.length })}
+                      scopeLabel={t('result.copyScopeCurrentPage', { count: visibleRows.length })}
+                      formatCopiedBrief={(count) => t('result.copiedCurrentPageBrief', { count })}
+                      sqlContext={copySqlContext}
+                      onError={setBulkCopyError}
+                    />
+
                     <button
                       onClick={() => setExportIntent({})}
                       disabled={tableData.length === 0}
@@ -2124,6 +2150,23 @@ export default function TableDataViewer({
                     </div>
                   )}
 
+                  {bulkCopyError && (
+                    <div
+                      role="alert"
+                      className="flex items-center justify-between gap-2 border-b border-danger-line bg-danger-soft px-3 py-1.5 text-xs text-danger"
+                    >
+                      <span>{bulkCopyError}</span>
+                      <button
+                        type="button"
+                        onClick={() => setBulkCopyError(null)}
+                        className="shrink-0 text-danger/70 hover:text-danger"
+                        aria-label={t('common.close')}
+                      >
+                        <X size={12} aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
+
                   {showFindBar && (
                     <GridFindBar
                       query={findQuery}
@@ -2169,8 +2212,14 @@ export default function TableDataViewer({
                                 data-col-orig-index={index}
                                 data-col-display-index={visiblePosition}
                                 // 冻结列自己接管 sticky：thead 的 sticky top 只管纵向，
-                                // 横向要在每个 th 上单独钉住，并压过后面滚过来的列
-                                style={frozenLeft === null ? undefined : { left: `${frozenLeft}px` }}
+                                // 横向要在每个 th 上单独钉住，并压过后面滚过来的列；
+                                // 靠前的冻结列给更高的 z-index（38 递减至 30），防止右侧相邻冻结列
+                                // 的层叠上下文盖住前一列拖动把手的右半边命中区
+                                style={
+                                  frozenLeft === null
+                                    ? undefined
+                                    : { left: `${frozenLeft}px`, zIndex: Math.max(30, 38 - visiblePosition) }
+                                }
                                 onMouseDown={(event) => columnReorder.startColumnDrag(index, visiblePosition, event)}
                                 onContextMenu={(event) => {
                                   event.preventDefault();
