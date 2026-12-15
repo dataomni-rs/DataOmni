@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
 import { HighlightedCode } from './HighlightedCode';
-import { Check, ChevronDown, ChevronRight, Download, Loader2 } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Copy, Download, Loader2 } from 'lucide-react';
 import { save } from '@tauri-apps/plugin-dialog';
 import { invoke } from '@tauri-apps/api/core';
 import type { SqlDialect } from '../contracts/queryExecution';
@@ -17,6 +17,7 @@ import {
   type ExportFormat,
   type ExportOptions
 } from '../utils/exportResult';
+import { prepareClipboardExport } from '../utils/clipboardExport';
 import { describeError } from '../utils/describeError';
 import { formatBytes } from '../utils/formatBytes';
 import { Checkbox, Field, PLAIN_TEXT_INPUT, SegmentedControl } from './FormControls';
@@ -151,6 +152,7 @@ export function ExportResultDialog({
   const [writing, setWriting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [written, setWritten] = useState<ExportSummary | null>(null);
+  const [copied, setCopied] = useState<{ rows: number; bytes: number } | null>(null);
   /**
    * 上一次尝试用的路径。失败后「重试」就是拿它再跑一遍——不再弹一次保存
    * 对话框，因为用户已经选过了，让他重选一次只会让人怀疑是不是选错了。
@@ -219,6 +221,7 @@ export function ExportResultDialog({
   const update = (patch: Partial<ExportOptions>) => {
     setOptions(current => ({ ...current, ...patch }));
     setWritten(null);
+    setCopied(null);
     setError(null);
   };
 
@@ -233,24 +236,28 @@ export function ExportResultDialog({
       return [...current, index].sort((a, b) => a - b);
     });
     setWritten(null);
+    setCopied(null);
     setError(null);
   };
 
   const selectOnlyColumn = (index: number) => {
     setSelectedIndexes([index]);
     setWritten(null);
+    setCopied(null);
     setError(null);
   };
 
   const selectAllColumns = () => {
     setSelectedIndexes(Array.from({ length: baseColumns.length }, (_, index) => index));
     setWritten(null);
+    setCopied(null);
     setError(null);
   };
 
   const runExport = async (path: string) => {
     setError(null);
     setWritten(null);
+    setCopied(null);
     setWriting(true);
     setLastPath(path);
 
@@ -304,6 +311,44 @@ export function ExportResultDialog({
     await runExport(path);
   };
 
+  const handleCopy = async () => {
+    if (streaming || writing) {
+      return;
+    }
+    setError(null);
+    setWritten(null);
+    setCopied(null);
+
+    const prepared = prepareClipboardExport(activeColumns, activeRows, options);
+    if (!prepared.ok) {
+      if (prepared.reason === 'too_many_rows') {
+        setError(t('export.copyTooManyRows', { count: prepared.rows, limit: prepared.maxRows }));
+      } else if (prepared.reason === 'too_large') {
+        setError(
+          t('export.copyTooLarge', {
+            size: formatBytes(prepared.bytes),
+            limit: formatBytes(prepared.maxBytes)
+          })
+        );
+      } else if (prepared.reason === 'missing_sql_table') {
+        setError(t('export.sqlTableMissing'));
+      } else {
+        setError(t('export.previewEmpty'));
+      }
+      return;
+    }
+
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error(t('export.copyFailed'));
+      }
+      await navigator.clipboard.writeText(prepared.text);
+      setCopied({ rows: prepared.rows, bytes: prepared.bytes });
+    } catch (err) {
+      setError(describeError(err, t('export.copyFailed')));
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-scrim"
@@ -353,6 +398,7 @@ export function ExportResultDialog({
                 onChange={(id) => {
                   setScopeId(id);
                   setWritten(null);
+                  setCopied(null);
                   setError(null);
                 }}
               />
@@ -454,6 +500,7 @@ export function ExportResultDialog({
                 onChange={(next) => {
                   setDistinct(next);
                   setWritten(null);
+                  setCopied(null);
                   setError(null);
                 }}
                 label={t('export.distinctLabel')}
@@ -560,53 +607,92 @@ export function ExportResultDialog({
           </div>
         </div>
 
-        <div className="flex items-center gap-3 border-t border-line bg-surface-sunken px-5 py-3">
-          <div className="min-w-0 flex-1 text-xs">
-            {writing && <span className="text-fg-muted">{t('export.writing')}</span>}
-            {!writing && error && <span className="break-words text-danger">{error}</span>}
-            {!writing && !error && written && (
-              <span className="break-all text-success">
-                {t('export.writtenRows', {
-                  count: written.rowsWritten,
-                  size: formatBytes(written.bytesWritten),
-                  path: written.path
-                })}
-              </span>
+        <div className="space-y-2 border-t border-line bg-surface-sunken px-5 py-3">
+          {(writing || error || written || copied || streaming) && (
+            <div className="text-xs">
+              {writing && <span className="text-fg-muted">{t('export.writing')}</span>}
+              {!writing && error && (
+                <span role="alert" className="break-words text-danger">
+                  {error}
+                </span>
+              )}
+              {!writing && !error && written && (
+                <span role="status" className="break-all text-success">
+                  {t('export.writtenRows', {
+                    count: written.rowsWritten,
+                    size: formatBytes(written.bytesWritten),
+                    path: written.path
+                  })}
+                </span>
+              )}
+              {!writing && !error && !written && copied && (
+                <span role="status" className="break-words text-success">
+                  {truncated
+                    ? t('export.copiedRowsTruncated', {
+                      count: copied.rows,
+                      size: formatBytes(copied.bytes)
+                    })
+                    : t('export.copiedRows', {
+                      count: copied.rows,
+                      size: formatBytes(copied.bytes)
+                    })}
+                </span>
+              )}
+              {!writing && !error && !written && !copied && streaming && (
+                <span className="text-fg-subtle">{t('export.copyDisabledStreaming')}</span>
+              )}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {/* 导出中：关闭按钮换成取消。留着「关闭」会让人以为关掉就停了，而它不停 */}
+            {!writing && (
+              <button
+                type="button"
+                ref={cancelRef}
+                onClick={onClose}
+                className="shrink-0 rounded-control border border-line-strong px-3 py-1.5 text-sm text-fg hover:bg-surface-hover"
+              >
+                {written || copied ? t('common.done') : lastPath ? t('common.close') : t('common.cancel')}
+              </button>
             )}
+
+            {/* 失败后重试用的是同一个路径与同一份选项，不再让用户重选一次 */}
+            {!writing && error && lastPath && (
+              <button
+                type="button"
+                onClick={() => void runExport(lastPath)}
+                className="shrink-0 rounded-control border border-line-strong px-3 py-1.5 text-sm text-fg hover:bg-surface-hover"
+              >
+                {t('export.retry')}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => void handleCopy()}
+              disabled={writing || streaming || missingTable || activeRows.length === 0}
+              title={streaming ? t('export.copyDisabledStreaming') : undefined}
+              className="flex shrink-0 items-center gap-1.5 rounded-control border border-line-strong bg-surface px-3 py-1.5 text-sm text-fg hover:bg-surface-hover disabled:opacity-50"
+            >
+              {copied ? (
+                <Check size={14} aria-hidden="true" className="text-success" />
+              ) : (
+                <Copy size={14} aria-hidden="true" />
+              )}
+              {t('export.copyToClipboard')}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExport}
+              disabled={writing || missingTable || (streaming ? !resolvedSql : activeRows.length === 0)}
+              className="flex shrink-0 items-center gap-1.5 rounded-control bg-accent px-3 py-1.5 text-sm text-fg-on-accent hover:opacity-90 disabled:opacity-50"
+            >
+              {writing && <Loader2 size={14} aria-hidden="true" className="animate-spin" />}
+              {writing ? t('export.writing') : t('export.choosePath')}
+            </button>
           </div>
-
-          {/* 导出中：关闭按钮换成取消。留着「关闭」会让人以为关掉就停了，而它不停 */}
-          {!writing && (
-            <button
-              type="button"
-              ref={cancelRef}
-              onClick={onClose}
-              className="shrink-0 rounded-control border border-line-strong px-3 py-1.5 text-sm text-fg hover:bg-surface-hover"
-            >
-              {written ? t('common.done') : lastPath ? t('common.close') : t('common.cancel')}
-            </button>
-          )}
-
-          {/* 失败后重试用的是同一个路径与同一份选项，不再让用户重选一次 */}
-          {!writing && error && lastPath && (
-            <button
-              type="button"
-              onClick={() => void runExport(lastPath)}
-              className="shrink-0 rounded-control border border-line-strong px-3 py-1.5 text-sm text-fg hover:bg-surface-hover"
-            >
-              {t('export.retry')}
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={handleExport}
-            disabled={writing || missingTable || (streaming ? !resolvedSql : activeRows.length === 0)}
-            className="flex shrink-0 items-center gap-1.5 rounded-control bg-accent px-3 py-1.5 text-sm text-fg-on-accent hover:opacity-90 disabled:opacity-50"
-          >
-            {writing && <Loader2 size={14} className="animate-spin" />}
-            {writing ? t('export.writing') : t('export.choosePath')}
-          </button>
         </div>
       </div>
     </div>

@@ -818,6 +818,15 @@ export const zh = {
   'export.distinct': '去重',
   'export.distinctLabel': '去除重复行（DISTINCT）',
   'export.distinctStreamNote': '已开启去重：实际写入行数可能少于整表总行数。',
+  'export.copyToClipboard': '复制到剪贴板',
+  'export.copiedRows': '已复制 {count} 行（{size}）到剪贴板',
+  'export.copiedRows.one': '已复制 {count} 行（{size}）到剪贴板',
+  'export.copiedRowsTruncated': '已复制截断后的 {count} 行（{size}）到剪贴板',
+  'export.copiedRowsTruncated.one': '已复制截断后的 {count} 行（{size}）到剪贴板',
+  'export.copyDisabledStreaming': '流式导出范围不支持复制到剪贴板，请导出到文件或切回已加载结果',
+  'export.copyTooManyRows': '结果共 {count} 行，超过剪贴板上限（{limit} 行），请导出到文件',
+  'export.copyTooLarge': '格式化后约 {size}，超过剪贴板上限（{limit}），请导出到文件',
+  'export.copyFailed': '写入剪贴板失败',
 
 
   // 表视图
