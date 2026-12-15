@@ -30,7 +30,7 @@
 | v1.3.1 缺口收口与国产库 | openGauss SM3、无前缀裸列补全、Redis Sentinel 多哨兵/`READONLY` 切主、OceanBase 表达式默认值、KingbaseES、活跃会话与锁等待面板、达梦 DM8（[`rfcs/driver-and-gap-closure.md`](rfcs/driver-and-gap-closure.md)） | [x] `DC0–DC7` 全部合并（`DC0–DC4` + `DC6` PR `#69`、`DC7` PR `#70`、`DC5` 达梦 DM8 `odbc` feature PR `#71`），已于 2026-11-22 正式发布 `v1.3.1`（三平台 10 项产物、`latest.json`、`dataomni-rs/homebrew-tap` 与 `dataomni.dev` 全量上线） |
 | v1.3.4 架构稳固与安全加固 | 2026-11-28 全仓架构与安全深度审计收口：信任边界与注入封堵（`H1–H7`）、前端竞态/方言收口与后端并发阻塞修复（`H8–H13`）、纵深防线与按变化边界结构减债（`H14–H18`） | [x] `H1–H18` 三批全部收口，已于 2026-11-28 正式发布 `v1.3.4`（PR `#86` / `#87` / `#88` + tag `v1.3.4`） |
 | v1.4.0 集成库缺口收口 | 达梦改结构、Redis mTLS、OpenSearch 只读兼容、MongoDB `--jsonArray`/聚合导出/`collMod`、ES 多节点容错、兼容库冒烟稳态、Doris/StarRocks 预设、ClickHouse 非事务 CSV 追加与 Oracle TCPS/Wallet（[`rfcs/engine-gap-closure-1.4.md`](rfcs/engine-gap-closure-1.4.md)） | [x] `EG0-E2`、`EG1–EG8` 全部落地并通过全量闸门（`EG0-E1` 达梦 ODBC `EXPLAIN` 留待 `cu` 真库复测） |
-| v1.4.x 查询结果一键复制 | 结果工具栏跨页一键复制（TSV/CSV/JSON/Markdown/SQL）+ 导出弹窗补「复制到剪贴板」与大体积护栏 | [x] `CP0–CP4` 全部落地并通过实机渲染与全量前端闸门（225 文件 2,544 测试全绿） |
+| v1.4.x 网格交互与一键复制 | 结果工具栏跨页一键复制（TSV/CSV/JSON/Markdown/SQL）+ 导出弹窗「复制到剪贴板」+ 查询结果/表数据列宽自由拖拽与双击展开 | [x] `CP0–CP4` 与列宽拖拽修复全部落地并通过 WKWebView/Playwright 实机核验及全量前端闸门（226 文件 2,555 测试全绿） |
 | v2.0 商业企业版筹备 | 面向企业的收费版（国产信创深度包 + 云数据库企业认证包 + 私有部署团队治理控制面），私有 crate 隔离不破坏 MIT 开源主仓（[`rfcs/team-enterprise-edition.md`](rfcs/team-enterprise-edition.md)） | [ ] 架构草案已定稿（`ENT0–ENT4`），位于 `v1.4.0` 收口之后启动 |
 | 持续运维与条件项 | `V1` 跨平台实机验收、`V2` Nightly 稳态、`U3` 外部渠道与目录、`M2` 国产库、`M3` MAS 沙盒变体（`rfcs/roadmap-1.3.md` 长期跟踪项） | [-] `P4` 已清零；`M2` 已并入 `DC5–DC6` 跟踪，其余按外部触发条件推进 |
 
@@ -318,6 +318,9 @@
 - [x] CP4 实机渲染核验与全量质量闸门验收（`4c1678d`，Playwright 实机渲染核验 + `bun run lint` / `bun run typecheck` / `bun run test` 225/225 文件 2,544/2,544 用例全绿）
   - 启动真实 Vite 渲染并在 Playwright Chromium 中覆盖常规宽屏（`1280×860`）与半屏窄屏（`760×860`）、浅色/深色主题、中英双语、底部贴边菜单自动向上翻转、`ExportResultDialog` 复制反馈与流式范围禁用态及 10,001 行超限横幅，确认零字面 `{count}` 占位符；
   - 实机核验直接抓出两处单测未覆盖的真实界面缺陷并立即修复并复验：（1）`760px` 半屏窄宽下 `QueryResultScrollTable` 头部耗时文字与按钮重叠，改为 `flex-wrap` + `min-w-[12rem] overflow-hidden` 后宽屏保单排、窄屏整块折行不压字；（2）非点击路径打开弹窗时复制菜单残留于弹窗之上，降为 `z-40` 并监听外部 `focusin` 自动关闭。
+- [x] CP5 查询结果与表数据网格列宽自由拖动与双击展开修复（`b3cab05`，WKWebView 命中区实测 + Playwright 拖拽/双击实测 + `columnWidths.test.ts` 44/44、`useResizableColumns.test.tsx` 6/6、`QueryResultScrollTable.test.tsx` 15/15、`TableDataViewer.test.tsx` 18/18、全量前端 226 文件 2,555 测试与 `vite build` 全绿）
+  - 根因核验：表头分隔把手原仅 8px 且常驻透明（在 `#f6f7f9` 表头几乎不可见），冻结列共享 `z-30` 层叠上下文在 macOS WKWebView 下使相邻冻结列直接盖住前一列把手的右半边命中区（点击边界 `dx=0` 误触发列重排），且双击长列直接返回不做展开；
+  - 修复落地：`ColumnResizeHandle` 扩至 `12px` 命中区、表头常驻浅竖线、悬停/拖动加粗高亮强调色、阻止 `mousedown` 冒泡、尾列贴内侧防越界；`TableDataViewer` 冻结列按序递减 `z-index`（`38..30`）；`useResizableColumns` 补指针捕获、全局 `col-resize` 光标锁、`Esc` 撤销、释放后吞合成 `click`、拖拽上限扩至 `2400px`、同名列独立去重键，以及双击长列按完整内容展开/再次双击恢复默认。
 
 ---
 
