@@ -74,13 +74,50 @@ else
   echo "警告：$platform 没有可对照的校验和，未校验" >&2
 fi
 
+extract_zip() {
+  local archive_path="$1"
+  local dest_dir="$2"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q "$archive_path" -d "$dest_dir"
+    return
+  fi
+
+  # GitHub Actions 的 windows-2025-vs2026 Runner 在 Git Bash PATH 中不再预装 unzip；
+  # 转为 Windows 原生路径后经环境变量传给内置 PowerShell Expand-Archive，规避路径转义问题。
+  local win_archive="$archive_path"
+  local win_dest="$dest_dir"
+  if command -v cygpath >/dev/null 2>&1; then
+    win_archive="$(cygpath -w "$archive_path")"
+    win_dest="$(cygpath -w "$dest_dir")"
+  fi
+
+  if command -v pwsh >/dev/null 2>&1; then
+    DATAOMNI_ZIP_SRC="$win_archive" DATAOMNI_ZIP_DST="$win_dest" \
+      pwsh -NoProfile -NonInteractive -Command \
+      '$ErrorActionPreference = "Stop"; $ProgressPreference = "SilentlyContinue"; Expand-Archive -LiteralPath $env:DATAOMNI_ZIP_SRC -DestinationPath $env:DATAOMNI_ZIP_DST -Force'
+  elif command -v powershell.exe >/dev/null 2>&1; then
+    DATAOMNI_ZIP_SRC="$win_archive" DATAOMNI_ZIP_DST="$win_dest" \
+      powershell.exe -NoProfile -NonInteractive -Command \
+      '$ErrorActionPreference = "Stop"; $ProgressPreference = "SilentlyContinue"; Expand-Archive -LiteralPath $env:DATAOMNI_ZIP_SRC -DestinationPath $env:DATAOMNI_ZIP_DST -Force'
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 -m zipfile -e "$archive_path" "$dest_dir"
+  else
+    echo "缺少解压工具：请安装 unzip、pwsh/powershell 或 python3" >&2
+    exit 1
+  fi
+}
+
 rm -rf "$target"
 mkdir -p "$target"
 case "$archive" in
   *.zip)
     work="$(mktemp -d)"
-    unzip -q "$archive" -d "$work"
+    extract_zip "$archive" "$work"
     source_dir="$(find "$work" -maxdepth 1 -type d -name 'instantclient_*' | head -1)"
+    if [ -z "$source_dir" ]; then
+      echo "解压 ${archive} 后未找到 instantclient_* 目录" >&2
+      exit 1
+    fi
     ;;
   *.dmg)
     work="$(mktemp -d)"
