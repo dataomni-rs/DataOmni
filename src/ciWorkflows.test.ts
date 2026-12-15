@@ -1,5 +1,14 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -295,6 +304,105 @@ describe.skipIf(process.platform === 'win32')('CI 变更范围过滤与工作流
       expect(typeof handle).toBe('string');
       expect((handle as string).trim().length).toBeGreaterThan(0);
       expect(handle).not.toMatch(/[<>]/);
+    }
+  });
+
+  it('fetch-oracle-client.sh 在缺少 unzip 的 Windows Runner 上能回退到 PowerShell/Python 解压', () => {
+    const scriptText = readFileSync('scripts/fetch-oracle-client.sh', 'utf8');
+    // macOS 默认 /bin/bash（3.2）与 Linux bash 均须通过语法校验
+    execFileSync('/bin/bash', ['-n', 'scripts/fetch-oracle-client.sh'], { encoding: 'utf8' });
+
+    const fnMatch = scriptText.match(/(extract_zip\(\) \{[\s\S]*?\n\})/);
+    expect(fnMatch).not.toBeNull();
+    const extractZipFn = fnMatch![1];
+    expect(scriptText).toContain('extract_zip "$archive" "$work"');
+
+    const root = mkdtempSync(join(tmpdir(), 'dataomni-oracle-unzip-'));
+    try {
+      const python3Bin = execFileSync('which', ['python3'], { encoding: 'utf8' }).trim();
+      const zipPath = join(root, 'instantclient-basiclite-windows.x64.zip');
+      execFileSync(
+        python3Bin,
+        [
+          '-c',
+          [
+            'import sys, zipfile',
+            'with zipfile.ZipFile(sys.argv[1], "w") as zf:',
+            '  zf.writestr("instantclient_23_26/oci.dll", "fake-oci-dll")',
+            '  zf.writestr("instantclient_23_26/BASIC_LITE_LICENSE", "license")',
+          ].join('\n'),
+          zipPath,
+        ],
+        { encoding: 'utf8' },
+      );
+
+      // 1. 仅存在 python3（无 unzip / pwsh / powershell.exe）时真实解压成功
+      const pyBinDir = join(root, 'bin-py');
+      const pyOutDir = join(root, 'out-py');
+      mkdirSync(pyBinDir);
+      mkdirSync(pyOutDir);
+      symlinkSync(python3Bin, join(pyBinDir, 'python3'));
+      execFileSync(
+        '/bin/bash',
+        ['--noprofile', '--norc', '-euo', 'pipefail', '-c', `${extractZipFn}\nextract_zip "$1" "$2"`, 'bash', zipPath, pyOutDir],
+        { env: { PATH: pyBinDir }, encoding: 'utf8' },
+      );
+      expect(readFileSync(join(pyOutDir, 'instantclient_23_26', 'oci.dll'), 'utf8')).toBe('fake-oci-dll');
+
+      // 2. Windows Git Bash 无 unzip 时经 cygpath -w 转换路径并调用 pwsh Expand-Archive
+      const pwshBinDir = join(root, 'bin-pwsh');
+      const pwshRecord = join(root, 'pwsh-record.txt');
+      mkdirSync(pwshBinDir);
+      const cygpathStub = '#!/bin/sh\nprintf \'C:\\\\win%s\\n\' "$2"\n';
+      const psRecorderStub = '#!/bin/sh\nprintf \'SRC=%s\\nDST=%s\\nARGS=%s\\n\' "$DATAOMNI_ZIP_SRC" "$DATAOMNI_ZIP_DST" "$*" > "$RECORD_FILE"\n';
+      writeFileSync(join(pwshBinDir, 'cygpath'), cygpathStub);
+      chmodSync(join(pwshBinDir, 'cygpath'), 0o755);
+      writeFileSync(join(pwshBinDir, 'pwsh'), psRecorderStub);
+      chmodSync(join(pwshBinDir, 'pwsh'), 0o755);
+
+      execFileSync(
+        '/bin/bash',
+        ['--noprofile', '--norc', '-euo', 'pipefail', '-c', `${extractZipFn}\nextract_zip "$1" "$2"`, 'bash', '/c/cache/ic.zip', '/tmp/ic-work'],
+        { env: { PATH: pwshBinDir, RECORD_FILE: pwshRecord }, encoding: 'utf8' },
+      );
+      const pwshRecorded = readFileSync(pwshRecord, 'utf8');
+      expect(pwshRecorded).toContain('SRC=C:\\win/c/cache/ic.zip');
+      expect(pwshRecorded).toContain('DST=C:\\win/tmp/ic-work');
+      expect(pwshRecorded).toContain('$ErrorActionPreference = "Stop"');
+      expect(pwshRecorded).toContain(
+        'Expand-Archive -LiteralPath $env:DATAOMNI_ZIP_SRC -DestinationPath $env:DATAOMNI_ZIP_DST -Force',
+      );
+
+      // 3. 无 unzip 与 pwsh 时继续回退到内置 powershell.exe
+      const winPsBinDir = join(root, 'bin-winps');
+      const winPsRecord = join(root, 'winps-record.txt');
+      mkdirSync(winPsBinDir);
+      writeFileSync(join(winPsBinDir, 'cygpath'), cygpathStub);
+      chmodSync(join(winPsBinDir, 'cygpath'), 0o755);
+      writeFileSync(join(winPsBinDir, 'powershell.exe'), psRecorderStub);
+      chmodSync(join(winPsBinDir, 'powershell.exe'), 0o755);
+
+      execFileSync(
+        '/bin/bash',
+        ['--noprofile', '--norc', '-euo', 'pipefail', '-c', `${extractZipFn}\nextract_zip "$1" "$2"`, 'bash', '/c/cache/ic.zip', '/tmp/ic-work'],
+        { env: { PATH: winPsBinDir, RECORD_FILE: winPsRecord }, encoding: 'utf8' },
+      );
+      const winPsRecorded = readFileSync(winPsRecord, 'utf8');
+      expect(winPsRecorded).toContain('SRC=C:\\win/c/cache/ic.zip');
+      expect(winPsRecorded).toContain('DST=C:\\win/tmp/ic-work');
+
+      // 4. 反向验证：所有解压工具都不存在时必须非零退出
+      const emptyBinDir = join(root, 'bin-empty');
+      mkdirSync(emptyBinDir);
+      expect(() =>
+        execFileSync(
+          '/bin/bash',
+          ['--noprofile', '--norc', '-euo', 'pipefail', '-c', `${extractZipFn}\nextract_zip "$1" "$2"`, 'bash', zipPath, pyOutDir],
+          { env: { PATH: emptyBinDir }, encoding: 'utf8', stdio: 'pipe' },
+        ),
+      ).toThrow();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });
