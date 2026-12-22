@@ -199,18 +199,15 @@ impl SqlServerPool {
     }))
   }
 
-  /// 给一个会话用的连接：用完**不放回**。
+  /// 给一个会话用的连接：另开一条新连接，用完**不放回**。
   ///
-  /// 会话连接上可能开着事务、建过临时表、改过 `SET` 选项，放回池子就会被下一次
-  /// 目录查询接着用——在别人的事务里读目录。
+  /// 不能从 `idle` 复用：池子里的空闲连接都在建连时设过 `POOL_LOCK_TIMEOUT`（5 秒），
+  /// 供目录查询与表数据页快速让锁；编辑器会话应保留 SQL Server 默认的 `-1`（跟随界面
+  /// 查询超时），且 `KILL` 活跃会话时也不能顺手把池里的连接抽出来。会话用完不放回，
+  /// 因为上面可能开着事务、建过临时表或改过 `SET` 选项。
   pub async fn acquire_for_session(self: &Arc<Self>) -> Result<SqlServerConnection, QueryError> {
-    let (idle, _stale) = self.idle.take();
-    let client = match idle {
-      Some(client) => client,
-      None => connect(&self.target).await?,
-    };
     Ok(SqlServerConnection {
-      client: Some(client),
+      client: Some(connect(&self.target).await?),
       target: self.target.clone(),
       pool: None,
       transaction: TransactionState::default(),
