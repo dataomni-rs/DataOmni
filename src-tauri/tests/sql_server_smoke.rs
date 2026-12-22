@@ -1302,6 +1302,19 @@ async fn sql_server_pool_reads_survive_the_server_dropping_its_connections() {
 #[tokio::test]
 async fn sql_server_catalog_reads_give_up_on_a_lock_instead_of_hanging() {
   let Some(pool) = pool().await else { return };
+  // 池子里的连接设了 5 秒等锁上限，但会话连接另开且保留默认 -1，不继承池子的设置
+  let pool_timeout =
+    pool.select("SELECT @@LOCK_TIMEOUT AS lock_timeout", &[]).await.expect("pool lock timeout");
+  assert_eq!(pool_timeout[0]["lock_timeout"], json!(5000));
+  let mut editor_session = session(&pool).await;
+  let session_timeout = rows_of(
+    editor_session
+      .execute("SELECT @@LOCK_TIMEOUT AS lock_timeout", 10)
+      .await
+      .expect("session lock timeout"),
+  );
+  assert_eq!(session_timeout[0]["lock_timeout"], json!(-1));
+  drop(editor_session);
   write_fixture(&pool).await;
   let sessions = QuerySessionState::default();
   let id = "sql-server-lock-holder";

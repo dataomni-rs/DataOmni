@@ -1631,10 +1631,13 @@ async fn oracle_reads_a_table_again_after_its_columns_change() {
 }
 
 /// 池里放满连接，再在服务端结束它们（重启、DBA 清会话、故障转移之后就是这样）
-async fn fill_the_pool_and_kill_it(pool: &Arc<OraclePool>) {
-  let read = || pool.select("SELECT 1 AS x FROM dual", &[]);
+async fn fill_the_pool_and_kill_it(target_pool: &Arc<OraclePool>) {
+  let read = || target_pool.select("SELECT 1 AS x FROM dual", &[]);
   let _ = tokio::join!(read(), read(), read(), read());
-  let mut killer = session(pool).await;
+  // OraclePool::acquire_for_session 优先复用池内空闲连接（消除 CLI 短命路径双连），
+  // 另开一条独立连接去列、去结束，不从被测池里拿走连接
+  let killer_pool = pool().await.expect("killer pool");
+  let mut killer = session(&killer_pool).await;
   let rows = rows_of(
     killer
       .execute(
