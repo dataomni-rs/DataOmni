@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 为一个已发布且已通过 Apple 公证的版本生成 Homebrew Cask（TODOs S4 / U2）。
 #
-#   scripts/homebrew-cask.sh 1.2.1 [--dmg /path/to/DataOmni_1.2.1_aarch64.dmg] [--out /path/to/Casks/dataomni.rb]
+#   scripts/homebrew-cask.sh 1.2.1 [--dmg /path/to/DataOmni_1.2.1_aarch64.dmg] [--out /path/to/Casks/dataomni.rb] [--url-base <https-base>]
 #
 # 默认写到 packaging/homebrew/Casks/dataomni.rb，目录结构与 dataomni-rs/homebrew-tap 及
 # Homebrew/homebrew-cask 完全一致：直接拷进 tap 仓库的 Casks/dataomni.rb 即可供
@@ -19,6 +19,7 @@ version="${1:-}"
 shift || true
 local_dmg=""
 out=""
+url_base='https://dl.dataomni.dev/releases/v#{version}'
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dmg)
@@ -29,12 +30,22 @@ while [[ $# -gt 0 ]]; do
       out="${2:-}"
       shift 2
       ;;
+    --url-base)
+      url_base="${2:-}"
+      shift 2
+      ;;
     *)
       echo "unknown option: $1" >&2
       exit 2
       ;;
   esac
 done
+
+url_base="${url_base%/}"
+if [[ "$url_base" != https://* ]]; then
+  echo "--url-base must start with https://: $url_base" >&2
+  exit 2
+fi
 
 if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "usage: $0 <version> [--dmg <file>] [--out <file>]   (published notarized release such as 1.2.1)" >&2
@@ -93,19 +104,25 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
   fi
 fi
 
+if [[ "$url_base" == "https://github.com/${repo}/"* ]]; then
+  livecheck_url=":url"
+else
+  livecheck_url="\"https://github.com/${repo}\""
+fi
+
 mkdir -p "$(dirname "$out")"
 cat > "$out" <<EOF
 cask "dataomni" do
   version "$version"
   sha256 "$expected_sha"
 
-  url "https://github.com/dataomni-rs/DataOmni/releases/download/v#{version}/DataOmni_#{version}_aarch64.dmg"
+  url "${url_base}/DataOmni_#{version}_aarch64.dmg"
   name "DataOmni"
   desc "Desktop client for SQL databases, MongoDB, Redis, Neo4j, and Elasticsearch"
   homepage "https://dataomni.dev/"
 
   livecheck do
-    url :url
+    url ${livecheck_url}
     strategy :github_latest
   end
 

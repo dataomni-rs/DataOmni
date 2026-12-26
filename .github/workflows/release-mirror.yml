@@ -1,0 +1,78 @@
+name: Sync Release Mirror (R2)
+
+# 正式版 Release 公开后自动拉取已发布产物，逐文件复核 GitHub 服务端 SHA-256 摘要，
+# 生成 SHA256SUMS.txt 与指向 dl.dataomni.dev 的签名更新清单 latest.json，并同步至 Cloudflare R2。
+# 先传不可变的版本化文件，确认最新正式版后再原子刷新根路径 latest.json（短缓存），并自动清理超出保留数的旧版本。
+# 若仓库尚未配置 R2_* Secret，前序下载校验与清单构建照常运行，上传阶段输出 notice 并正常结束。
+on:
+  release:
+    types:
+      - published
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "已发布的正式版本号（如 1.4.1）"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "release-mirror-sync"
+  cancel-in-progress: false
+
+jobs:
+  sync-r2:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.release.draft == false && github.event.release.prerelease == false)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout main release mirror scripts
+        uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - name: Verify release assets and build mirror manifest
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            raw_version="$INPUT_VERSION"
+          else
+            raw_version="$RELEASE_TAG"
+          fi
+          work_dir="$RUNNER_TEMP/r2-mirror"
+          rm -rf "$work_dir"
+          python3 scripts/sync-r2-release.py prepare \
+            --version "$raw_version" \
+            --repo "$GITHUB_REPOSITORY" \
+            --mirror-origin "https://dl.dataomni.dev" \
+            --work-dir "$work_dir"
+          echo "work_dir=$work_dir" >> "$GITHUB_OUTPUT"
+
+      - name: Upload verified assets to Cloudflare R2
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          WORK_DIR: ${{ steps.prepare.outputs.work_dir }}
+        run: |
+          if [[ -z "${R2_ACCOUNT_ID:-}" || -z "${R2_ACCESS_KEY_ID:-}" || -z "${R2_SECRET_ACCESS_KEY:-}" || -z "${R2_BUCKET:-}" ]]; then
+            echo "::notice::未配置完整 R2_* Secrets（R2_ACCOUNT_ID / R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY / R2_BUCKET）：已完成产物 SHA-256 复核与镜像 latest.json 组装，跳过上传 Cloudflare R2。"
+            exit 0
+          fi
+
+          python3 scripts/sync-r2-release.py upload \
+            --work-dir "$WORK_DIR" \
+            --keep-releases 5

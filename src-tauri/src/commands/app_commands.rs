@@ -21,6 +21,7 @@ pub const UPDATE_INSTALL_FAILED: &str = "DATAOMNI_UPDATE_INSTALL_FAILED";
 /// 系统浏览器没能打开固定外链
 pub const EXTERNAL_LINK_OPEN_FAILED: &str = "DATAOMNI_EXTERNAL_LINK_OPEN_FAILED";
 
+const LATEST_RELEASE_MIRROR: &str = "https://dl.dataomni.dev/latest.json";
 const LATEST_RELEASE_API: &str =
   "https://api.github.com/repos/dataomni-rs/DataOmni/releases/latest";
 const RELEASE_PAGE: &str = "https://github.com/dataomni-rs/DataOmni/releases/tag/v";
@@ -85,6 +86,14 @@ pub fn reveal_log_file(app: AppHandle) -> Result<(), String> {
     .map_err(|error| format!("{LOG_REVEAL_FAILED}: {error}"))
 }
 
+/// 官方镜像 `latest.json`（Tauri v2 静态更新清单）里取版本号。
+fn mirror_latest_version(body: &str) -> Option<String> {
+  let value: serde_json::Value = serde_json::from_str(body).ok()?;
+  let raw = value.get("version")?.as_str()?;
+  let version = raw.strip_prefix('v').unwrap_or(raw);
+  is_version(version).then(|| version.to_string())
+}
+
 /// GitHub 的 latest release 回答里取版本号，去掉开头的 `v`。
 /// 草稿和预发布不会出现在 `/releases/latest` 里，所以 `v1.0.0-rc.1` 不会被提示给用户
 fn latest_version(body: &str) -> Option<String> {
@@ -102,9 +111,46 @@ fn is_version(text: &str) -> bool {
       .all(|character| character.is_ascii_alphanumeric() || matches!(character, '.' | '-'))
 }
 
-/// 问 GitHub 最新发布的版本号。走系统代理（不加 `no_proxy`）：要翻出去的人本来就配着代理
+async fn fetch_latest_version_from(
+  client: &reqwest::Client,
+  url: &str,
+  github_accept: bool,
+  parse: fn(&str) -> Option<String>,
+  field_label: &str,
+) -> Result<String, String> {
+  let mut request = client.get(url);
+  if github_accept {
+    request = request.header("Accept", "application/vnd.github+json");
+  }
+  let response = request.send().await.map_err(|error| error_chain(&error))?;
+  let status = response.status();
+  let body = response.text().await.map_err(|error| error_chain(&error))?;
+  if !status.is_success() {
+    return Err(status.to_string());
+  }
+  parse(&body).ok_or_else(|| field_label.to_string())
+}
+
+async fn fetch_latest_release_with_fallback(
+  client: &reqwest::Client,
+  mirror_url: &str,
+  github_url: &str,
+) -> Result<String, String> {
+  match fetch_latest_version_from(client, mirror_url, false, mirror_latest_version, "version").await
+  {
+    Ok(version) => return Ok(version),
+    Err(mirror_error) => {
+      log::warn!("主更新镜像查询失败，回退 GitHub Releases: {mirror_error}");
+    }
+  }
+  fetch_latest_version_from(client, github_url, true, latest_version, "tag_name").await
+}
+
+/// 查询最新发布的版本号：优先访问官方镜像 `dl.dataomni.dev/latest.json`（国内直连可用且免 GitHub API 限流），
+/// 不可用时自动回退 GitHub Releases API。走系统代理（不加 `no_proxy`）：要翻出去的人本来就配着代理
 #[tauri::command]
 pub async fn latest_release() -> Result<String, String> {
+  crate::services::sqlx_pool::ensure_tls_provider();
   let failed = |error: &dyn std::fmt::Display| format!("{UPDATE_CHECK_FAILED}: {error}");
   let client = reqwest::Client::builder()
     .timeout(UPDATE_CHECK_TIMEOUT)
@@ -112,18 +158,10 @@ pub async fn latest_release() -> Result<String, String> {
     .user_agent(concat!("DataOmni/", env!("CARGO_PKG_VERSION")))
     .build()
     .map_err(|error| failed(&error_chain(&error)))?;
-  let response = client
-    .get(LATEST_RELEASE_API)
-    .header("Accept", "application/vnd.github+json")
-    .send()
-    .await
-    .map_err(|error| failed(&error_chain(&error)))?;
-  let status = response.status();
-  let body = response.text().await.map_err(|error| failed(&error_chain(&error)))?;
-  if !status.is_success() {
-    return Err(failed(&status));
-  }
-  let version = latest_version(&body).ok_or_else(|| failed(&"tag_name"))?;
+  let version =
+    fetch_latest_release_with_fallback(&client, LATEST_RELEASE_MIRROR, LATEST_RELEASE_API)
+      .await
+      .map_err(|error| failed(&error))?;
   log::info!("最新发布的版本: {version}");
   Ok(version)
 }
@@ -561,6 +599,11 @@ mod tests {
     let body = r#"{"tag_name":"v0.6.0","name":"DataOmni v0.6.0","draft":false,"prerelease":false}"#;
     assert_eq!(latest_version(body), Some("0.6.0".to_string()));
     assert_eq!(latest_version(r#"{"tag_name":"1.0.0-rc.1"}"#), Some("1.0.0-rc.1".to_string()));
+    assert_eq!(
+      mirror_latest_version(r#"{"version":"1.4.1","platforms":{}}"#),
+      Some("1.4.1".to_string())
+    );
+    assert_eq!(mirror_latest_version(r#"{"version":"v1.4.2"}"#), Some("1.4.2".to_string()));
   }
 
   #[test]
@@ -568,9 +611,68 @@ mod tests {
     // 限流时的回答：没有 tag_name
     assert_eq!(latest_version(r#"{"message":"API rate limit exceeded"}"#), None);
     assert_eq!(latest_version("<html>"), None);
+    assert_eq!(mirror_latest_version("<html>"), None);
+    assert_eq!(mirror_latest_version(r#"{"version":"1.4.1/../../evil"}"#), None);
     // 拼进网址的字符只能是版本号的字符
     assert_eq!(latest_version(r#"{"tag_name":"v1.0/../../evil"}"#), None);
     assert!(open_release_page("1.0.0?x=1".to_string()).is_err());
+  }
+
+  #[tokio::test]
+  async fn latest_release_prefers_mirror_and_falls_back_to_github_on_failure() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn spawn_once(status_line: &'static str, body: &'static str) -> String {
+      let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind mock http");
+      let addr = listener.local_addr().expect("local addr");
+      tokio::spawn(async move {
+        if let Ok((mut socket, _)) = listener.accept().await {
+          let mut req = [0u8; 2048];
+          let _ = socket.read(&mut req).await;
+          let response = format!(
+            "HTTP/1.1 {status_line}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+          );
+          let _ = socket.write_all(response.as_bytes()).await;
+        }
+      });
+      format!("http://{addr}/latest")
+    }
+
+    let client = reqwest::Client::builder()
+      .no_proxy()
+      .timeout(std::time::Duration::from_secs(5))
+      .build()
+      .expect("build local test client");
+
+    // 1. 主镜像返回有效 version 时直接成功，无需访问 GitHub 兜底
+    let mirror_ok = spawn_once("200 OK", r#"{"version":"1.5.0","platforms":{}}"#).await;
+    let github_down = spawn_once("503 Service Unavailable", r#"{"message":"down"}"#).await;
+    assert_eq!(
+      fetch_latest_release_with_fallback(&client, &mirror_ok, &github_down).await.as_deref(),
+      Ok("1.5.0")
+    );
+
+    // 2. 主镜像 503 不可用时自动回退 GitHub Releases API
+    let mirror_down = spawn_once("503 Service Unavailable", "unavailable").await;
+    let github_ok = spawn_once("200 OK", r#"{"tag_name":"v1.5.1"}"#).await;
+    assert_eq!(
+      fetch_latest_release_with_fallback(&client, &mirror_down, &github_ok).await.as_deref(),
+      Ok("1.5.1")
+    );
+
+    // 3. 主镜像返回被污染的版本号时拒绝并回退 GitHub
+    let mirror_bad = spawn_once("200 OK", r#"{"version":"1.5.0/../evil"}"#).await;
+    let github_ok2 = spawn_once("200 OK", r#"{"tag_name":"v1.5.2"}"#).await;
+    assert_eq!(
+      fetch_latest_release_with_fallback(&client, &mirror_bad, &github_ok2).await.as_deref(),
+      Ok("1.5.2")
+    );
+
+    // 4. 双源均失败时明确返回错误
+    let mirror_err = spawn_once("500 Internal Server Error", "err").await;
+    let github_err = spawn_once("403 Forbidden", r#"{"message":"rate limit"}"#).await;
+    assert!(fetch_latest_release_with_fallback(&client, &mirror_err, &github_err).await.is_err());
   }
 
   #[test]
@@ -697,9 +799,10 @@ mod tests {
     );
 
     let endpoints = updater["endpoints"].as_array().expect("plugins.updater.endpoints");
-    assert_eq!(endpoints.len(), 1);
+    assert_eq!(endpoints.len(), 2);
+    assert_eq!(endpoints[0].as_str(), Some("https://dl.dataomni.dev/latest.json"));
     assert_eq!(
-      endpoints[0].as_str(),
+      endpoints[1].as_str(),
       Some("https://github.com/dataomni-rs/DataOmni/releases/latest/download/latest.json"),
     );
 
