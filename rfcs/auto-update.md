@@ -1,6 +1,6 @@
 # 应用内签名校验平滑更新设计（U1）
 
-> 状态：2026-11-19 已实现（跟代码走：`install_channel`、`tauri-plugin-updater` Ed25519 签名验签、三步显式升级确认与 `scripts/build-latest-json.py` 发布清单汇总均已落地）。
+> 状态：2026-11-19 已实现，2026-12-26 增补 Cloudflare R2 官方镜像双源容灾（跟代码走：`install_channel`、`tauri-plugin-updater` Ed25519 签名验签、三步显式升级确认、`dl.dataomni.dev` 主源 + GitHub Releases 兜底、`scripts/build-latest-json.py` 与 `.github/workflows/release-mirror.yml` 均已落地）。
 
 ## 1. 背景与目标
 
@@ -44,6 +44,7 @@
      "updater": {
        "pubkey": "<BASE64_MINISIGN_PUBKEY>",
        "endpoints": [
+         "https://dl.dataomni.dev/latest.json",
          "https://github.com/dataomni-rs/DataOmni/releases/latest/download/latest.json"
        ],
        "windows": {
@@ -62,4 +63,5 @@
    - **Windows (`x64`)**：产出签名校验用的更新包与 `.sig`；
    - **Linux (`x86_64`)**：因不发布 AppImage，不写入 `latest.json` 的 `linux-x86_64` 平台项（Linux `.deb` / `.rpm` 走 `systemPackage` 分支）。
 2. `release` 汇总任务从正式版（非预发布 `-rc`）构建产物组装标准 Tauri v2 `latest.json`（含 `version`、`pub_date`、`notes`、`platforms.darwin-aarch64`、`platforms.windows-x86_64`），随安装包一并挂入草稿 Release；公开 Release 后 `releases/latest/download/latest.json` 原子生效。
-3. **篡改反向验证门**：单测构造合法 `latest.json` 与篡改过 1 字节的 `.sig` / 压缩包，断言 `tauri-plugin-updater` 验签必然拒绝且不落地任何可执行文件。
+3. **官方镜像自动同步与双源容灾**：公开正式 Release 后，`.github/workflows/release-mirror.yml` 自动拉取产物、逐文件核验 GitHub 服务端 SHA-256 摘要并生成 `SHA256SUMS.txt`，再用 `scripts/build-latest-json.py --base-url https://dl.dataomni.dev/releases/v<version>` 生成指向镜像的 `latest.json`（复用完全相同的 Ed25519 签名）；先传不可变版本文件到 Cloudflare R2（保留最近 5 个正式版），仅在同步目标为最新正式版时最后原子刷新 `https://dl.dataomni.dev/latest.json`（短缓存）。客户端的 `tauri-plugin-updater` 与 `latest_release` 均优先查 `dl.dataomni.dev`，不可用时自动回退 GitHub Releases；镜像本身仅作不可信字节载体，macOS `.dmg`/`.app` 依赖 Apple 公证票据、应用内更新依赖客户端内置 Ed25519 公钥验签。
+4. **篡改反向验证门**：单测构造合法 `latest.json` 与篡改过 1 字节的 `.sig` / 压缩包，断言 `tauri-plugin-updater` 验签必然拒绝且不落地任何可执行文件。

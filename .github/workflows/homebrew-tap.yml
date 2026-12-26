@@ -57,6 +57,25 @@ jobs:
           fi
 
           bash scripts/homebrew-cask.sh "$version"
+
+          # release-mirror.yml 与本工作流并发触发；推送指向 dl.dataomni.dev 的 Cask 前确认镜像已就绪，
+          # 避免 Homebrew 用户拉到 404。若镜像超时未就绪则平滑回退到 GitHub Releases 地址。
+          mirror_dmg_url="https://dl.dataomni.dev/releases/v${version}/DataOmni_${version}_aarch64.dmg"
+          mirror_ready=0
+          for attempt in $(seq 1 18); do
+            if curl -fsI --max-time 10 "$mirror_dmg_url" >/dev/null 2>&1; then
+              mirror_ready=1
+              break
+            fi
+            echo "等待 R2 镜像就绪（第 ${attempt}/18 次）：$mirror_dmg_url"
+            sleep 10
+          done
+          if [[ "$mirror_ready" -ne 1 ]]; then
+            echo "::warning::R2 镜像在等待窗口内未就绪（$mirror_dmg_url），Homebrew Cask 回退使用 GitHub Releases 下载地址。"
+            bash scripts/homebrew-cask.sh "$version" \
+              --url-base 'https://github.com/dataomni-rs/DataOmni/releases/download/v#{version}'
+          fi
+
           HOMEBREW_NO_AUTO_UPDATE=1 brew style packaging/homebrew/Casks/dataomni.rb
           echo "version=$version" >> "$GITHUB_OUTPUT"
 

@@ -39,20 +39,39 @@ def find_single(files: list[Path], label: str) -> Path | None:
   return files[0]
 
 
-def asset_url(repo: str, tag: str, filename: str) -> str:
+def normalize_base_url(base_url: str) -> str:
+  cleaned = base_url.strip().rstrip("/")
+  parsed = urllib.parse.urlsplit(cleaned)
+  if parsed.scheme != "https" or not parsed.netloc or parsed.query or parsed.fragment:
+    raise ValueError(f"Mirror base URL must be a clean https:// URL without query/fragment: {base_url}")
+  if any(ch.isspace() for ch in cleaned):
+    raise ValueError(f"Mirror base URL must not contain whitespace: {base_url}")
+  return cleaned
+
+
+def asset_url(repo: str | None, tag: str, filename: str, base_url: str | None = None) -> str:
   quoted = urllib.parse.quote(filename)
+  if base_url is not None:
+    return f"{normalize_base_url(base_url)}/{quoted}"
+  if not repo:
+    raise ValueError("Either --repo or --base-url must be provided")
   return f"https://github.com/{repo}/releases/download/{tag}/{quoted}"
 
 
 def build_manifest(
   *,
   tag: str,
-  repo: str,
+  repo: str | None = None,
+  base_url: str | None = None,
   packages_dir: Path,
   notes: str | None,
   pub_date: str,
   allow_partial: bool = False,
 ) -> dict[str, object]:
+  if base_url is not None:
+    base_url = normalize_base_url(base_url)
+  elif not repo:
+    raise ValueError("Either --repo or --base-url must be provided")
   if not tag.startswith("v"):
     raise ValueError(f"Release tag must start with 'v': {tag}")
   version = tag[1:]
@@ -81,19 +100,19 @@ def build_manifest(
 
   if macos_tar is not None:
     sig = read_verified_signature(Path(f"{macos_tar}.sig"))
-    entry = {"signature": sig, "url": asset_url(repo, tag, macos_tar.name)}
+    entry = {"signature": sig, "url": asset_url(repo, tag, macos_tar.name, base_url=base_url)}
     platforms["darwin-aarch64"] = entry
     platforms["darwin-aarch64-app"] = dict(entry)
 
   if windows_nsis is not None:
     sig = read_verified_signature(Path(f"{windows_nsis}.sig"))
-    entry = {"signature": sig, "url": asset_url(repo, tag, windows_nsis.name)}
+    entry = {"signature": sig, "url": asset_url(repo, tag, windows_nsis.name, base_url=base_url)}
     platforms["windows-x86_64-nsis"] = entry
     platforms["windows-x86_64"] = dict(entry)
 
   if windows_msi is not None:
     sig = read_verified_signature(Path(f"{windows_msi}.sig"))
-    entry = {"signature": sig, "url": asset_url(repo, tag, windows_msi.name)}
+    entry = {"signature": sig, "url": asset_url(repo, tag, windows_msi.name, base_url=base_url)}
     platforms["windows-x86_64-msi"] = entry
     if "windows-x86_64" not in platforms:
       platforms["windows-x86_64"] = dict(entry)
@@ -120,7 +139,11 @@ def build_manifest(
 def parse_args(argv: list[str]) -> argparse.Namespace:
   parser = argparse.ArgumentParser(description=__doc__)
   parser.add_argument("--tag", required=True, help="Git release tag (e.g. v1.2.2)")
-  parser.add_argument("--repo", required=True, help="GitHub owner/repo (e.g. dataomni-rs/DataOmni)")
+  parser.add_argument("--repo", help="GitHub owner/repo (e.g. dataomni-rs/DataOmni)")
+  parser.add_argument(
+    "--base-url",
+    help="Optional HTTPS mirror base URL for asset links (e.g. https://dl.dataomni.dev/releases/v1.4.1)",
+  )
   parser.add_argument("--packages-dir", required=True, type=Path, help="Directory with bundles")
   parser.add_argument("--notes-file", type=Path, help="Optional release notes markdown file")
   parser.add_argument("--pub-date", help="Optional RFC3339 UTC timestamp")
@@ -137,6 +160,7 @@ def main(argv: list[str]) -> int:
     manifest = build_manifest(
       tag=args.tag,
       repo=args.repo,
+      base_url=args.base_url,
       packages_dir=args.packages_dir,
       notes=notes,
       pub_date=pub_date,

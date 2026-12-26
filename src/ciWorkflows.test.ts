@@ -164,6 +164,119 @@ describe.skipIf(process.platform === 'win32')('CI 变更范围过滤与工作流
     expect(tapWorkflow).toContain('brew style packaging/homebrew/Casks/dataomni.rb');
     // Release published 事件的 GITHUB_REF 是 refs/tags/v*，绑定受保护 environment 会被分支白名单拒绝（见 11cb62e）
     expect(tapWorkflow).not.toMatch(/^\s*environment:/m);
+    // 推送 dl.dataomni.dev Cask 前先探测镜像就绪，超时回退 GitHub Releases 避免 404
+    expect(tapWorkflow).toContain('https://dl.dataomni.dev/releases/v${version}/DataOmni_${version}_aarch64.dmg');
+    expect(tapWorkflow).toContain('--url-base');
+
+    execFileSync('/bin/bash', ['-n', 'scripts/homebrew-cask.sh'], { encoding: 'utf8' });
+    const caskScript = readFileSync('scripts/homebrew-cask.sh', 'utf8');
+    expect(caskScript).toContain("url_base='https://dl.dataomni.dev/releases/v#{version}'");
+    expect(caskScript).toContain('strategy :github_latest');
+  });
+
+  it('R2 镜像同步工作流与脚本满足只同步正式版、防回退覆盖、防篡改与语义版本清理门禁', () => {
+    const mirrorWorkflow = readFileSync('.github/workflows/release-mirror.yml', 'utf8');
+    expect(mirrorWorkflow).toContain('github.event.release.draft == false');
+    expect(mirrorWorkflow).toContain('github.event.release.prerelease == false');
+    expect(mirrorWorkflow).toContain('scripts/sync-r2-release.py prepare');
+    expect(mirrorWorkflow).toContain('scripts/sync-r2-release.py upload');
+    expect(mirrorWorkflow).toContain('https://dl.dataomni.dev');
+    // Release published 事件绝不能绑定受保护 environment（refs/tags/v* 会被分支白名单拒绝）
+    expect(mirrorWorkflow).not.toMatch(/^\s*environment:/m);
+
+    const scriptText = readFileSync('scripts/sync-r2-release.py', 'utf8');
+    // Cloudflare R2 与 AWS CLI v2.23+ 默认 CRC32 请求校验和不兼容，必须显式设为 when_required
+    expect(scriptText).toContain('"AWS_REQUEST_CHECKSUM_CALCULATION": "when_required"');
+    expect(scriptText).toContain('"AWS_RESPONSE_CHECKSUM_VALIDATION": "when_required"');
+
+    const root = mkdtempSync(join(tmpdir(), 'dataomni-r2-sync-'));
+    try {
+      const assetsDir = join(root, 'assets');
+      mkdirSync(assetsDir, { recursive: true });
+      writeFileSync(join(assetsDir, 'DataOmni_1.4.1_aarch64.dmg'), 'dmg-bytes');
+      writeFileSync(join(assetsDir, 'DataOmni.app.tar.gz'), 'tar-bytes');
+      writeFileSync(join(assetsDir, 'DataOmni.app.tar.gz.sig'), 'sig-bytes');
+      writeFileSync(join(assetsDir, 'latest.json'), '{"ignored":true}');
+
+      const pyCheck = `
+import hashlib, importlib.util, json, pathlib, sys
+spec = importlib.util.spec_from_file_location("sync_r2", "scripts/sync-r2-release.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+assert mod.parse_stable_semver("1.4.1") == (1, 4, 1)
+assert mod.parse_stable_semver("v1.10.2") == (1, 10, 2)
+for bad in ("v1.4.1-rc.1", "1.4", "v1.4.1/.."):
+  try:
+    mod.parse_stable_semver(bad)
+    raise AssertionError(f"should reject {bad}")
+  except ValueError:
+    pass
+
+assert mod.should_update_root_latest("v1.4.1", "v1.4.1") is True
+assert mod.should_update_root_latest("v1.3.1", "v1.4.1") is False
+assert mod.should_update_root_latest("v1.4.1", None) is False
+
+# 语义版本清理：v1.10.0 必须排在 v1.9.0 之前，绝不能按字符串字典序误删
+pruned = mod.select_prefixes_to_prune(
+  ["v1.2.0", "v1.3.0", "v1.4.0", "v1.9.0", "v1.10.0", "v1.11.0", "v1.12.0", "misc"],
+  keep=5,
+  protected_tags={"v1.2.0"},
+)
+assert pruned == ["v1.3.0"], f"unexpected pruned: {pruned}"
+
+assets = pathlib.Path(sys.argv[1])
+digests = {
+  "DataOmni_1.4.1_aarch64.dmg": "sha256:" + hashlib.sha256(b"dmg-bytes").hexdigest(),
+  "DataOmni.app.tar.gz": "sha256:" + hashlib.sha256(b"tar-bytes").hexdigest(),
+}
+sums = mod.verify_and_format_sha256sums(
+  assets,
+  digests,
+  expected_names={"DataOmni_1.4.1_aarch64.dmg", "DataOmni.app.tar.gz", "DataOmni.app.tar.gz.sig"},
+)
+assert "latest.json" not in sums
+assert "DataOmni_1.4.1_aarch64.dmg" in sums
+
+# 反向验证：1 字节摘要不匹配必须拒绝
+bad_digests = dict(digests, **{"DataOmni.app.tar.gz": "sha256:" + "0" * 64})
+try:
+  mod.verify_and_format_sha256sums(assets, bad_digests)
+  raise AssertionError("tampered digest must fail")
+except ValueError:
+  pass
+
+# 反向验证：latest.json 引用了未上传文件或错误域名必须拒绝
+valid_manifest = {
+  "version": "1.4.1",
+  "platforms": {
+    "darwin-aarch64": {
+      "signature": "sig",
+      "url": "https://dl.dataomni.dev/releases/v1.4.1/DataOmni.app.tar.gz",
+    }
+  },
+}
+mod.validate_mirror_manifest(
+  valid_manifest,
+  expected_version="1.4.1",
+  expected_base_url="https://dl.dataomni.dev/releases/v1.4.1",
+  uploaded_files={"DataOmni.app.tar.gz", "DataOmni_1.4.1_aarch64.dmg"},
+)
+try:
+  mod.validate_mirror_manifest(
+    valid_manifest,
+    expected_version="1.4.1",
+    expected_base_url="https://dl.dataomni.dev/releases/v1.4.1",
+    uploaded_files={"DataOmni_1.4.1_aarch64.dmg"},
+  )
+  raise AssertionError("missing manifest target file must fail")
+except ValueError:
+  pass
+`;
+      execFileSync('python3', ['-B', '-c', pyCheck, assetsDir], { encoding: 'utf8' });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('build-latest-json.py 为正式版组装 macOS/Windows 签名清单并拒绝预发布、缺签名与 Linux 包混入', () => {
@@ -237,6 +350,57 @@ describe.skipIf(process.platform === 'win32')('CI 变更范围过滤与工作流
       expect(manifest.platforms['windows-x86_64'].url).toBe(
         'https://github.com/dataomni-rs/DataOmni/releases/download/v1.3.0/DataOmni_1.3.0_x64-setup.exe',
       );
+
+      // 镜像 --base-url 模式：复用相同签名，将所有下载链接指向官方 R2 镜像
+      const mirrorOutPath = join(dir, 'mirror-latest.json');
+      execFileSync(
+        'python3',
+        [
+          'scripts/build-latest-json.py',
+          '--tag',
+          'v1.3.0',
+          '--base-url',
+          'https://dl.dataomni.dev/releases/v1.3.0/',
+          '--packages-dir',
+          dir,
+          '--notes-file',
+          notesPath,
+          '--pub-date',
+          '2026-11-19T08:00:00Z',
+          '--output',
+          mirrorOutPath,
+        ],
+        { encoding: 'utf8' },
+      );
+      const mirrorManifest = JSON.parse(readFileSync(mirrorOutPath, 'utf8')) as {
+        version: string;
+        platforms: Record<string, { url: string; signature: string }>;
+      };
+      expect(mirrorManifest.version).toBe('1.3.0');
+      expect(mirrorManifest.platforms['darwin-aarch64'].url).toBe(
+        'https://dl.dataomni.dev/releases/v1.3.0/DataOmni.app.tar.gz',
+      );
+      expect(mirrorManifest.platforms['darwin-aarch64'].signature).toBe(
+        manifest.platforms['darwin-aarch64'].signature,
+      );
+      expect(mirrorManifest.platforms['windows-x86_64'].url).toBe(
+        'https://dl.dataomni.dev/releases/v1.3.0/DataOmni_1.3.0_x64-setup.exe',
+      );
+
+      // 反向验证：非 HTTPS 的 --base-url 必须被拒绝
+      expect(() =>
+        execFileSync('python3', [
+          'scripts/build-latest-json.py',
+          '--tag',
+          'v1.3.0',
+          '--base-url',
+          'http://dl.dataomni.dev/releases/v1.3.0',
+          '--packages-dir',
+          dir,
+          '--output',
+          join(dir, 'http-mirror.json'),
+        ]),
+      ).toThrow();
 
       // 反向验证 1：预发布 tag 绝不能生成正式通道的 latest.json
       expect(() =>
