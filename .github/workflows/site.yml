@@ -42,6 +42,13 @@ jobs:
         with:
           path: site/dist
 
+      - name: Upload Cloudflare Pages artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: site-dist
+          path: site/dist
+          retention-days: 1
+
   deploy:
     needs: build
     runs-on: ubuntu-latest
@@ -55,3 +62,51 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
+
+  deploy-cloudflare:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download built site
+        uses: actions/download-artifact@v8
+        with:
+          name: site-dist
+          path: site/dist
+
+      - name: Deploy to Cloudflare Pages
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || secrets.R2_ACCOUNT_ID }}
+          CF_PAGES_PROJECT: dataomni-site
+        run: |
+          set -euo pipefail
+
+          if [[ -z "${CLOUDFLARE_API_TOKEN}" ]]; then
+            echo "::notice::CLOUDFLARE_API_TOKEN is not configured; skipping Cloudflare Pages deployment."
+            exit 0
+          fi
+
+          if [[ -z "${CLOUDFLARE_ACCOUNT_ID}" ]]; then
+            echo "::error::Neither CLOUDFLARE_ACCOUNT_ID nor R2_ACCOUNT_ID is configured."
+            exit 1
+          fi
+
+          status="$(curl -sS -o /tmp/cf-pages-project.json -w '%{http_code}' \
+            -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+            "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/pages/projects/${CF_PAGES_PROJECT}")"
+
+          if [[ "${status}" == "404" ]]; then
+            echo "Creating Cloudflare Pages project ${CF_PAGES_PROJECT}..."
+            npx --yes wrangler@4 pages project create "${CF_PAGES_PROJECT}" --production-branch main
+          elif [[ "${status}" != "200" ]]; then
+            echo "::error::Failed to query Cloudflare Pages project ${CF_PAGES_PROJECT} (HTTP ${status}). Verify CLOUDFLARE_API_TOKEN has Account -> Cloudflare Pages -> Edit permission."
+            cat /tmp/cf-pages-project.json
+            exit 1
+          fi
+
+          npx --yes wrangler@4 pages deploy site/dist \
+            --project-name "${CF_PAGES_PROJECT}" \
+            --branch main \
+            --commit-hash "${GITHUB_SHA}" \
+            --commit-dirty=true

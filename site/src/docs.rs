@@ -253,8 +253,8 @@ const EN_QUICKSTART_SECTIONS: &[DocSection] = &[
             os_targets: "windows",
             label: "Windows (PowerShell)",
             lang: CodeLang::PowerShell,
-            copy_text: Some("Invoke-WebRequest \"https://github.com/dataomni-rs/DataOmni/releases/download/v{VERSION}/DataOmni_{VERSION}_x64-setup.exe\" -OutFile \"$env:TEMP\\DataOmni-setup.exe\"; Start-Process \"$env:TEMP\\DataOmni-setup.exe\""),
-            raw_code: "# Per-user NSIS installer (default dir: %LOCALAPPDATA%\\DataOmni\\)\nInvoke-WebRequest \"https://github.com/dataomni-rs/DataOmni/releases/download/v{VERSION}/DataOmni_{VERSION}_x64-setup.exe\" `\n  -OutFile \"$env:TEMP\\DataOmni-setup.exe\"\nStart-Process \"$env:TEMP\\DataOmni-setup.exe\"\n\n# Or machine-wide MSI installer (default dir: C:\\Program Files\\DataOmni\\)\nInvoke-WebRequest \"https://github.com/dataomni-rs/DataOmni/releases/download/v{VERSION}/DataOmni_{VERSION}_x64_en-US.msi\" `\n  -OutFile \"$env:TEMP\\DataOmni.msi\"\nmsiexec /i \"$env:TEMP\\DataOmni.msi\"",
+            copy_text: Some("Invoke-WebRequest \"https://dl.dataomni.dev/releases/v{VERSION}/DataOmni_{VERSION}_x64-setup.exe\" -OutFile \"$env:TEMP\\DataOmni-setup.exe\"; Start-Process \"$env:TEMP\\DataOmni-setup.exe\""),
+            raw_code: "# Per-user NSIS installer (default dir: %LOCALAPPDATA%\\DataOmni\\)\nInvoke-WebRequest \"https://dl.dataomni.dev/releases/v{VERSION}/DataOmni_{VERSION}_x64-setup.exe\" `\n  -OutFile \"$env:TEMP\\DataOmni-setup.exe\"\nStart-Process \"$env:TEMP\\DataOmni-setup.exe\"\n\n# Or machine-wide MSI installer (default dir: C:\\Program Files\\DataOmni\\)\nInvoke-WebRequest \"https://dl.dataomni.dev/releases/v{VERSION}/DataOmni_{VERSION}_x64_en-US.msi\" `\n  -OutFile \"$env:TEMP\\DataOmni.msi\"\nmsiexec /i \"$env:TEMP\\DataOmni.msi\"",
           },
           CodeTab {
             id: "linux",
@@ -262,7 +262,7 @@ const EN_QUICKSTART_SECTIONS: &[DocSection] = &[
             label: "Linux",
             lang: CodeLang::Shell,
             copy_text: Some("sudo apt install ./DataOmni_{VERSION}_amd64.deb"),
-            raw_code: "# Debian / Ubuntu (.deb — installs /usr/bin/dataomni)\ncurl -fLO \"https://github.com/dataomni-rs/DataOmni/releases/download/v{VERSION}/DataOmni_{VERSION}_amd64.deb\"\nsudo apt install ./DataOmni_{VERSION}_amd64.deb\n\n# Fedora / RHEL (.rpm — installs /usr/bin/dataomni)\ncurl -fLO \"https://github.com/dataomni-rs/DataOmni/releases/download/v{VERSION}/DataOmni-{VERSION}-1.x86_64.rpm\"\nsudo dnf install ./DataOmni-{VERSION}-1.x86_64.rpm",
+            raw_code: "# Debian / Ubuntu (.deb — installs /usr/bin/dataomni)\ncurl -fLO \"https://dl.dataomni.dev/releases/v{VERSION}/DataOmni_{VERSION}_amd64.deb\"\nsudo apt install ./DataOmni_{VERSION}_amd64.deb\n\n# Fedora / RHEL (.rpm — installs /usr/bin/dataomni)\ncurl -fLO \"https://dl.dataomni.dev/releases/v{VERSION}/DataOmni-{VERSION}-1.x86_64.rpm\"\nsudo dnf install ./DataOmni-{VERSION}-1.x86_64.rpm",
           },
         ],
       },
@@ -453,8 +453,8 @@ const ZH_QUICKSTART_SECTIONS: &[DocSection] = &[
             os_targets: "windows",
             label: "Windows (PowerShell)",
             lang: CodeLang::PowerShell,
-            copy_text: Some("Invoke-WebRequest \"https://github.com/dataomni-rs/DataOmni/releases/download/v{VERSION}/DataOmni_{VERSION}_x64-setup.exe\" -OutFile \"$env:TEMP\\DataOmni-setup.exe\"; Start-Process \"$env:TEMP\\DataOmni-setup.exe\""),
-            raw_code: "# 按用户安装 NSIS 包（默认安装目录：%LOCALAPPDATA%\\DataOmni\\）\nInvoke-WebRequest \"https://github.com/dataomni-rs/DataOmni/releases/download/v{VERSION}/DataOmni_{VERSION}_x64-setup.exe\" `\n  -OutFile \"$env:TEMP\\DataOmni-setup.exe\"\nStart-Process \"$env:TEMP\\DataOmni-setup.exe\"\n\n# 或按机器安装 MSI 包（默认安装目录：C:\\Program Files\\DataOmni\\）\nInvoke-WebRequest \"https://github.com/dataomni-rs/DataOmni/releases/download/v{VERSION}/DataOmni_{VERSION}_x64_en-US.msi\" `\n  -OutFile \"$env:TEMP\\DataOmni.msi\"\nmsiexec /i \"$env:TEMP\\DataOmni.msi\"",
+            copy_text: Some("Invoke-WebRequest \"https://dl.dataomni.dev/releases/v{VERSION}/DataOmni_{VERSION}_x64-setup.exe\" -OutFile \"$env:TEMP\\DataOmni-setup.exe\"; Start-Process \"$env:TEMP\\DataOmni-setup.exe\""),
+            raw_code: "# 按用户安装 NSIS 包（默认安装目录：%LOCALAPPDATA%\\DataOmni\\）\nInvoke-WebRequest \"https://dl.dataomni.dev/releases/v{VERSION}/DataOmni_{VERSION}_x64-setup.exe\" `\n  -OutFile \"$env:TEMP\\DataOmni-setup.exe\"\nStart-Process \"$env:TEMP\\DataOmni-setup.exe\"\n\n# 或按机器安装 MSI 包（默认安装目录：C:\\Program Files\\DataOmni\\）\nInvoke-WebRequest \"https://dl.dataomni.dev/releases/v{VERSION}/DataOmni_{VERSION}_x64_en-US.msi\" `\n  -OutFile \"$env:TEMP\\DataOmni.msi\"\nmsiexec /i \"$env:TEMP\\DataOmni.msi\"",
           },
           CodeTab {
             id: "linux",
@@ -462,7 +462,7 @@ const ZH_QUICKSTART_SECTIONS: &[DocSection] = &[
             label: "Linux",
             lang: CodeLang::Shell,
             copy_text: Some("sudo apt install ./DataOmni_{VERSION}_amd64.deb"),
-            raw_code: "# Debian / Ubuntu（.deb 包，自动安装 /usr/bin/dataomni）\ncurl -fLO \"https://github.com/dataomni-rs/DataOmni/releases/download/v{VERSION}/DataOmni_{VERSION}_amd64.deb\"\nsudo apt install ./DataOmni_{VERSION}_amd64.deb\n\n# Fedora / RHEL（.rpm 包，自动安装 /usr/bin/dataomni）\ncurl -fLO \"https://github.com/dataomni-rs/DataOmni/releases/download/v{VERSION}/DataOmni-{VERSION}-1.x86_64.rpm\"\nsudo dnf install ./DataOmni-{VERSION}-1.x86_64.rpm",
+            raw_code: "# Debian / Ubuntu（.deb 包，自动安装 /usr/bin/dataomni）\ncurl -fLO \"https://dl.dataomni.dev/releases/v{VERSION}/DataOmni_{VERSION}_amd64.deb\"\nsudo apt install ./DataOmni_{VERSION}_amd64.deb\n\n# Fedora / RHEL（.rpm 包，自动安装 /usr/bin/dataomni）\ncurl -fLO \"https://dl.dataomni.dev/releases/v{VERSION}/DataOmni-{VERSION}-1.x86_64.rpm\"\nsudo dnf install ./DataOmni-{VERSION}-1.x86_64.rpm",
           },
         ],
       },
@@ -2279,7 +2279,7 @@ const EN_PRIVACY_SECTIONS: &[DocSection] = &[
       DocBlock::Bullets(&[
         "No user registration or cloud sync: DataOmni requires no account, login, license server, or cloud workspace. All connection profiles, query tabs, and templates stay on your own machine.",
         "Direct database connections: Every SQL, MongoDB, Redis, Neo4j, and Elasticsearch session connects directly from your workstation (or through your own SSH jump host) to your database server, bypassing system HTTP proxies so database traffic never routes through third-party relays.",
-        "Cookie-free static website: https://dataomni.dev is static HTML, CSS, and progressive-enhancement JavaScript served via GitHub Pages with zero analytics scripts, tracking pixels, or cookies (only a local dataomni-site-theme preference in browser localStorage when you toggle light or dark mode).",
+        "Cookie-free static website: https://dataomni.dev is static HTML, CSS, and progressive-enhancement JavaScript served via Cloudflare Pages (with a GitHub Pages mirror) with zero analytics scripts, tracking pixels, or cookies (only a local dataomni-site-theme preference in browser localStorage when you toggle light or dark mode).",
       ]),
     ],
   },
@@ -2338,7 +2338,7 @@ const EN_PRIVACY_SECTIONS: &[DocSection] = &[
           ],
           &[
             "New-version check & user-confirmed upgrade",
-            "GET https://api.github.com/repos/dataomni-rs/DataOmni/releases/latest (at most once per 24 hours), plus latest.json and signed installer download from github.com/dataomni-rs/DataOmni/releases only when you click Upgrade.",
+            "GET https://dl.dataomni.dev/latest.json (at most once per 24 hours; falls back to GitHub Releases API if unreachable), plus signed updater package download from dl.dataomni.dev/releases/ (or github.com/dataomni-rs/DataOmni/releases fallback) only when you click Upgrade.",
             "Sends only standard HTTP headers and User-Agent (DataOmni/<version>), zero device IDs; verifies Ed25519 signature before staging. Toggle off anytime in Settings -> About & Diagnostics.",
           ],
           &[
@@ -2390,7 +2390,7 @@ static EN_PRIVACY: DocPage = DocPage {
   meta_description: "DataOmni collects zero telemetry, requires no account, stores passwords only in your OS keychain, isolates PROD from AI agents, and connects directly to databases.",
   breadcrumb_group: "Privacy & Security",
   title: "Privacy Policy & Security Architecture",
-  lead: "Last updated: November 19, 2026. DataOmni is built so your credentials, queries, and query results stay strictly between your workstation and your databases.",
+  lead: "Last updated: December 27, 2026. DataOmni is built so your credentials, queries, and query results stay strictly between your workstation and your databases.",
   toc_heading: "On this page",
   sections: EN_PRIVACY_SECTIONS,
 };
@@ -2407,7 +2407,7 @@ const ZH_PRIVACY_SECTIONS: &[DocSection] = &[
       DocBlock::Bullets(&[
         "无需注册登录与云同步：应用不设账号体系、授权服务器或云端配置同步，所有连接配置、未保存草稿与查询模板均只保存在本机。",
         "数据库全链路直连：所有关系型数据库与 MongoDB、Redis、Neo4j、Elasticsearch 会话均由本机（或您自行配置的 SSH 跳板机）直接连接目标库，显式绕过系统 HTTP 代理，查询流量绝不经过任何第三方中转服务。",
-        "官网零追踪脚本与零 Cookie：https://dataomni.dev 为托管于 GitHub Pages 的纯静态页面，不加载任何第三方统计脚本、追踪像素或 Cookie（仅在您手动切换深浅色外观时于浏览器 localStorage 记录主题偏好）。",
+        "官网零追踪脚本与零 Cookie：https://dataomni.dev 为托管于 Cloudflare Pages（并保留 GitHub Pages 镜像）的纯静态页面，不加载任何第三方统计脚本、追踪像素或 Cookie（仅在您手动切换深浅色外观时于浏览器 localStorage 记录主题偏好）。",
       ]),
     ],
   },
@@ -2466,7 +2466,7 @@ const ZH_PRIVACY_SECTIONS: &[DocSection] = &[
           ],
           &[
             "新版本检查与确认升级",
-            "GET https://api.github.com/repos/dataomni-rs/DataOmni/releases/latest（最多每 24 小时一次）；仅当您主动点击「升级」时拉取同仓库 Releases 下的 latest.json 与签名安装包。",
+            "GET https://dl.dataomni.dev/latest.json（最多每 24 小时一次，不可达时回退 GitHub Releases API）；仅当您主动点击「升级」时从 dl.dataomni.dev/releases/（或 GitHub Releases 备用源）下载签名更新包。",
             "仅发送标准请求头与版本号（DataOmni/<version>），不含任何设备标识，且强制校验 Ed25519 签名；可在「设置 → 关于与诊断」随时关闭。",
           ],
           &[
@@ -2518,7 +2518,7 @@ static ZH_PRIVACY: DocPage = DocPage {
   meta_description: "DataOmni 坚持零遥测、无云端账号与数据库直连架构：口令与密钥仅存操作系统钥匙串，生产环境对 AI Agent 物理不可见，可选版本检查与 AI 模块均可关闭或编译期物理剔除。",
   breadcrumb_group: "隐私与安全",
   title: "隐私政策与数据安全声明",
-  lead: "最后更新：2026 年 11 月 19 日。DataOmni 从架构层确保数据库凭据、SQL 脚本与查询结果始终只留在您的工作站与目标数据库之间。",
+  lead: "最后更新：2026 年 12 月 27 日。DataOmni 从架构层确保数据库凭据、SQL 脚本与查询结果始终只留在您的工作站与目标数据库之间。",
   toc_heading: "本页目录",
   sections: ZH_PRIVACY_SECTIONS,
 };

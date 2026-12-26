@@ -592,8 +592,24 @@ mod tests {
       sitemap.contains("<image:loc>https://dataomni.dev/assets/shots/zh/redis.webp</image:loc>")
     );
 
-    assert!(en.contains(&format!("DataOmni_{version}_aarch64.dmg")));
-    assert!(en.contains(&format!("DataOmni-{version}-1.x86_64.rpm")));
+    assert!(en.contains(&format!(
+      "https://dl.dataomni.dev/releases/v{version}/DataOmni_{version}_aarch64.dmg"
+    )));
+    assert!(en.contains(&format!(
+      "https://dl.dataomni.dev/releases/v{version}/DataOmni-{version}-1.x86_64.rpm"
+    )));
+    assert!(en.contains(&format!("https://dl.dataomni.dev/releases/v{version}/SHA256SUMS.txt")));
+    assert!(zh.contains(&format!("https://dl.dataomni.dev/releases/v{version}/SHA256SUMS.txt")));
+    assert!(llms.contains(&format!("https://dl.dataomni.dev/releases/v{version}/SHA256SUMS.txt")));
+    assert!(llms.contains(&format!(
+      "https://dl.dataomni.dev/releases/v{version}/DataOmni_{version}_aarch64.dmg"
+    )));
+    assert!(!en.contains("releases/download/v"));
+    assert!(!zh.contains("releases/download/v"));
+    assert!(!llms.contains("releases/download/v"));
+    assert!(
+      en.contains(&format!("https://github.com/dataomni-rs/DataOmni/releases/tag/v{version}"))
+    );
     assert!(en.contains("https://github.com/dataomni-rs/DataOmni"));
     assert!(en.contains("https://dataomni.dev/assets/og-en.png"));
     assert!(zh.contains("https://dataomni.dev/assets/og-zh.png"));
@@ -743,6 +759,10 @@ mod tests {
     let privacy_zh = fs::read_to_string(temp_dir.join("zh/privacy/index.html")).unwrap();
     assert!(privacy_en.contains("--no-default-features"));
     assert!(privacy_zh.contains("--no-default-features"));
+    assert!(privacy_en.contains("Cloudflare Pages"));
+    assert!(privacy_zh.contains("Cloudflare Pages"));
+    assert!(privacy_en.contains("https://dl.dataomni.dev/latest.json"));
+    assert!(privacy_zh.contains("https://dl.dataomni.dev/latest.json"));
 
     // Reverse check: broken internal route link or cross-page anchor must fail verify_html_invariants
     let mcp_en = fs::read_to_string(temp_dir.join("docs/mcp/index.html")).unwrap();
@@ -767,10 +787,22 @@ mod tests {
     }
 
     let qs_en = fs::read_to_string(temp_dir.join("docs/quickstart/index.html")).unwrap();
+    let qs_zh = fs::read_to_string(temp_dir.join("zh/docs/quickstart/index.html")).unwrap();
     assert!(qs_en.contains("brew install --cask dataomni-rs/tap/dataomni"));
-    assert!(qs_en.contains(&format!("DataOmni_{version}_x64-setup.exe")));
-    assert!(qs_en.contains(&format!("DataOmni_{version}_amd64.deb")));
-    assert!(qs_en.contains(&format!("DataOmni-{version}-1.x86_64.rpm")));
+    assert!(qs_en.contains(&format!(
+      "https://dl.dataomni.dev/releases/v{version}/DataOmni_{version}_x64-setup.exe"
+    )));
+    assert!(qs_en.contains(&format!(
+      "https://dl.dataomni.dev/releases/v{version}/DataOmni_{version}_amd64.deb"
+    )));
+    assert!(qs_en.contains(&format!(
+      "https://dl.dataomni.dev/releases/v{version}/DataOmni-{version}-1.x86_64.rpm"
+    )));
+    assert!(qs_zh.contains(&format!(
+      "https://dl.dataomni.dev/releases/v{version}/DataOmni_{version}_x64-setup.exe"
+    )));
+    assert!(!qs_en.contains("releases/download/v"));
+    assert!(!qs_zh.contains("releases/download/v"));
 
     let mcp_zh = fs::read_to_string(temp_dir.join("zh/docs/mcp/index.html")).unwrap();
     for html in [&mcp_en, &mcp_zh] {
