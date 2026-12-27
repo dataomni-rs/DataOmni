@@ -7,7 +7,7 @@ use docs::{doc_page, DocBlock, ALL_DOC_SLUGS};
 use render::{
   render_ai_workflow_page, render_doc_page, render_docs_hub_redirect, render_llms_full_txt,
   render_llms_txt, render_not_found, render_page, render_robots_txt, render_sitemap_xml,
-  INDEXNOW_KEY, ROBOTS_INDEX_DIRECTIVE,
+  AssetVersions, INDEXNOW_KEY, ROBOTS_INDEX_DIRECTIVE,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -118,6 +118,21 @@ fn resolve_released_at(repo_root: &Path, env_override: Option<&str>) -> Result<S
   let release_json = fs::read_to_string(&release_path)
     .map_err(|err| format!("failed to read {}: {err}", release_path.display()))?;
   extract_released_at(&release_json)
+}
+
+fn content_fingerprint(bytes: &[u8]) -> String {
+  let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+  for byte in bytes {
+    hash ^= u64::from(*byte);
+    hash = hash.wrapping_mul(0x0100_0000_01b3);
+  }
+  format!("{hash:016x}")[..10].to_string()
+}
+
+fn asset_fingerprint(path: &Path) -> Result<String, String> {
+  let bytes = fs::read(path)
+    .map_err(|err| format!("failed to read {} for fingerprint: {err}", path.display()))?;
+  Ok(content_fingerprint(&bytes))
 }
 
 fn copy_checked(src: &Path, dst: &Path) -> Result<(), String> {
@@ -267,7 +282,8 @@ pub fn verify_html_invariants(page_name: &str, html: &str, out_dir: &Path) -> Re
         return Err(format!("{page_name}: unclosed attribute near {attr}"));
       };
       let url_path = &rest[..quote_end];
-      let rel = url_path.trim_start_matches('/');
+      let clean_path = url_path.split('?').next().unwrap_or(url_path);
+      let rel = clean_path.trim_start_matches('/');
       let target = out_dir.join(rel);
       if !target.is_file() {
         return Err(format!(
@@ -277,6 +293,20 @@ pub fn verify_html_invariants(page_name: &str, html: &str, out_dir: &Path) -> Re
       }
       scan = &rest[quote_end + 1..];
     }
+  }
+
+  if html.contains("/assets/style.css\"") {
+    return Err(format!(
+      "{page_name}: /assets/style.css must include a cache-busting ?v=<hash> query string"
+    ));
+  }
+  if html.contains("/assets/site.js\"") {
+    return Err(format!(
+      "{page_name}: /assets/site.js must include a cache-busting ?v=<hash> query string"
+    ));
+  }
+  if !html.contains("/assets/style.css?v=") {
+    return Err(format!("{page_name}: missing cache-busted /assets/style.css?v= stylesheet link"));
   }
 
   let og_prefix = "content=\"https://dataomni.dev/";
@@ -367,8 +397,14 @@ pub fn build_site(repo_root: &Path, out_dir: &Path) -> Result<String, String> {
 
   // Static styles, progressive-enhancement script, OpenGraph cards, and Google-compliant favicons
   let site_dir = repo_root.join("site");
-  copy_checked(&site_dir.join("assets/style.css"), &out_dir.join("assets/style.css"))?;
-  copy_checked(&site_dir.join("assets/site.js"), &out_dir.join("assets/site.js"))?;
+  let style_src = site_dir.join("assets/style.css");
+  let script_src = site_dir.join("assets/site.js");
+  let asset_versions = AssetVersions {
+    style_css: asset_fingerprint(&style_src)?,
+    site_js: asset_fingerprint(&script_src)?,
+  };
+  copy_checked(&style_src, &out_dir.join("assets/style.css"))?;
+  copy_checked(&script_src, &out_dir.join("assets/site.js"))?;
   copy_checked(&site_dir.join("assets/favicon-96.png"), &out_dir.join("assets/favicon-96.png"))?;
   copy_checked(&site_dir.join("assets/og-en.png"), &out_dir.join("assets/og-en.png"))?;
   copy_checked(&site_dir.join("assets/og-zh.png"), &out_dir.join("assets/og-zh.png"))?;
@@ -406,17 +442,17 @@ pub fn build_site(repo_root: &Path, out_dir: &Path) -> Result<String, String> {
     }
   }
 
-  let en_html = render_page(&EN_COPY, &version, &released_at)
+  let en_html = render_page(&EN_COPY, &version, &released_at, &asset_versions)
     .map_err(|err| format!("render EN failed: {err}"))?;
-  let zh_html = render_page(&ZH_COPY, &version, &released_at)
+  let zh_html = render_page(&ZH_COPY, &version, &released_at, &asset_versions)
     .map_err(|err| format!("render ZH failed: {err}"))?;
-  let en_ai_html = render_ai_workflow_page(Locale::En, &version, &released_at)
+  let en_ai_html = render_ai_workflow_page(Locale::En, &version, &released_at, &asset_versions)
     .map_err(|err| format!("render EN ai-workflow failed: {err}"))?;
-  let zh_ai_html = render_ai_workflow_page(Locale::Zh, &version, &released_at)
+  let zh_ai_html = render_ai_workflow_page(Locale::Zh, &version, &released_at, &asset_versions)
     .map_err(|err| format!("render ZH ai-workflow failed: {err}"))?;
-  let not_found_html = render_not_found();
-  let en_docs_hub_html = render_docs_hub_redirect(Locale::En);
-  let zh_docs_hub_html = render_docs_hub_redirect(Locale::Zh);
+  let not_found_html = render_not_found(&asset_versions);
+  let en_docs_hub_html = render_docs_hub_redirect(Locale::En, &asset_versions);
+  let zh_docs_hub_html = render_docs_hub_redirect(Locale::Zh, &asset_versions);
   let llms_txt = render_llms_txt(&version, &released_at)
     .map_err(|err| format!("render llms.txt failed: {err}"))?;
   let llms_full_txt = render_llms_full_txt(&version, &released_at)
@@ -426,7 +462,7 @@ pub fn build_site(repo_root: &Path, out_dir: &Path) -> Result<String, String> {
   for slug in ALL_DOC_SLUGS {
     for locale in [Locale::En, Locale::Zh] {
       let rel = slug.output_rel_html(locale);
-      let html = render_doc_page(doc_page(*slug, locale), &version, &released_at)
+      let html = render_doc_page(doc_page(*slug, locale), &version, &released_at, &asset_versions)
         .map_err(|err| format!("render {rel} failed: {err}"))?;
       write_checked(&out_dir.join(rel), &html)?;
       generated_docs.push((rel, html));
@@ -439,7 +475,7 @@ pub fn build_site(repo_root: &Path, out_dir: &Path) -> Result<String, String> {
   write_checked(&out_dir.join("zh/ai-workflow/index.html"), &zh_ai_html)?;
   write_checked(&out_dir.join("docs/index.html"), &en_docs_hub_html)?;
   write_checked(&out_dir.join("zh/docs/index.html"), &zh_docs_hub_html)?;
-  write_checked(&out_dir.join("404.html"), not_found_html)?;
+  write_checked(&out_dir.join("404.html"), &not_found_html)?;
   write_checked(&out_dir.join("CNAME"), CUSTOM_DOMAIN)?;
   write_checked(&out_dir.join(".nojekyll"), "")?;
   write_checked(&out_dir.join("robots.txt"), &render_robots_txt())?;
@@ -455,7 +491,7 @@ pub fn build_site(repo_root: &Path, out_dir: &Path) -> Result<String, String> {
   verify_html_invariants("zh/ai-workflow/index.html", &zh_ai_html, out_dir)?;
   verify_html_invariants("docs/index.html", &en_docs_hub_html, out_dir)?;
   verify_html_invariants("zh/docs/index.html", &zh_docs_hub_html, out_dir)?;
-  verify_html_invariants("404.html", not_found_html, out_dir)?;
+  verify_html_invariants("404.html", &not_found_html, out_dir)?;
   for (rel, html) in &generated_docs {
     verify_html_invariants(rel, html, out_dir)?;
   }
@@ -644,18 +680,30 @@ mod tests {
       assert!(html.contains("codex mcp add dataomni"));
       assert!(html.contains("gemini mcp add dataomni"));
       assert!(html.contains("mcpServers"));
-      // Headless CLI narrative promoted to Workflow #1 and stale `dataomni cli ` commands replaced
+      // Headless CLI narrative promoted to Workflow #1, interactive Hero flow stage, and cache-busted assets
       assert!(!html.contains("dataomni cli connections"));
       assert!(!html.contains("dataomni cli query"));
       assert!(!html.contains("dataomni cli guide"));
       assert!(html.contains("href=\"/SKILL.md\""));
       assert!(html.contains("class=\"ai-loop-mini\""));
+      assert!(html.contains("data-ai-flow-demo"));
+      assert!(html.contains("data-flow-toggle"));
+      assert!(html.contains("/assets/style.css?v="));
+      assert!(html.contains("/assets/site.js?v="));
       let agents_pos = html.find("id=\"agents\"").unwrap();
       let guardrails_pos = html.find("id=\"guardrails\"").unwrap();
       assert!(agents_pos < guardrails_pos, "#agents must be Workflow #1 ahead of #guardrails");
     }
     assert!(en.contains("href=\"/ai-workflow/\""));
     assert!(zh.contains("href=\"/zh/ai-workflow/\""));
+
+    // Reverse check: unversioned style.css or site.js must fail verify_html_invariants
+    let style_hash = asset_fingerprint(&repo_root.join("site/assets/style.css")).unwrap();
+    let unversioned_css =
+      en.replace(&format!("/assets/style.css?v={style_hash}"), "/assets/style.css");
+    assert!(verify_html_invariants("index.html", &unversioned_css, &temp_dir).is_err());
+    assert_ne!(content_fingerprint(b"body{color:red}"), content_fingerprint(b"body{color:blue}"));
+    assert_eq!(content_fingerprint(b"same"), content_fingerprint(b"same"));
 
     // Reverse check: stripping max-image-preview:large or adding noindex to indexed page must fail
     let missing_robots =

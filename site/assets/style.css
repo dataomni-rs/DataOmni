@@ -375,10 +375,10 @@ a:hover {
 
 .hero-top-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.32fr) minmax(0, 0.88fr);
-  gap: clamp(1.25rem, 3.2vw, 2.4rem);
-  align-items: stretch;
-  margin-bottom: clamp(1.4rem, 3vw, 2rem);
+  grid-template-columns: minmax(0, 1.02fr) minmax(0, 1.12fr);
+  gap: clamp(1.35rem, 3vw, 2.25rem);
+  align-items: center;
+  margin-bottom: clamp(1.15rem, 2.4vw, 1.55rem);
 }
 
 .hero-copy {
@@ -399,7 +399,8 @@ a:hover {
 
 :lang(zh-CN) .hero-title {
   max-width: none;
-  line-height: 1.24;
+  font-size: clamp(1.66rem, 2.75vw, 2.26rem);
+  line-height: 1.26;
 }
 
 .hero-lead {
@@ -502,6 +503,496 @@ a:hover {
   text-decoration: none;
 }
 
+/* Hero Interactive Headless AI Flow Stage */
+@keyframes flow-packet {
+  from {
+    stroke-dashoffset: 88;
+  }
+
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes flow-shield-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+
+  50% {
+    transform: scale(1.07);
+  }
+}
+
+.hero-flow-stage {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background:
+    radial-gradient(circle at 18% 12%, rgb(56 189 248 / 0.12), transparent 46%),
+    radial-gradient(circle at 86% 20%, rgb(16 185 129 / 0.11), transparent 44%),
+    radial-gradient(circle at 84% 88%, rgb(239 68 68 / 0.1), transparent 42%),
+    var(--dm-code-bg);
+  border: 1px solid #243047;
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow:
+    0 4px 12px rgb(15 23 42 / 0.12),
+    0 18px 40px -16px rgb(15 23 42 / 0.34);
+  color: var(--dm-code-fg);
+}
+
+.hero-flow-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 0.65rem;
+  padding: 0.56rem 0.82rem;
+  background: var(--dm-code-bar);
+  border-bottom: 1px solid var(--dm-code-line);
+  color: var(--dm-code-muted);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+}
+
+.hero-flow-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.hero-flow-bar .badge-danger {
+  padding: 0.14rem 0.46rem;
+  border-radius: 4px;
+  background: rgb(239 68 68 / 0.16);
+  border: 1px solid rgb(248 113 113 / 0.42);
+  color: #fca5a5;
+  font-size: 0.68rem;
+  font-weight: 650;
+  letter-spacing: 0.03em;
+}
+
+.flow-toggle-btn {
+  padding: 0.18rem 0.54rem;
+  border: 1px solid #334155;
+  border-radius: 5px;
+  background: rgb(255 255 255 / 0.05);
+  color: var(--dm-code-fg);
+  font-family: var(--font-sans);
+  font-size: 0.72rem;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.flow-toggle-btn:hover {
+  background: rgb(255 255 255 / 0.12);
+  border-color: #64748b;
+}
+
+.hero-flow-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  background: rgb(15 23 42 / 0.55);
+  border-bottom: 1px solid var(--dm-code-line);
+}
+
+.flow-step-btn {
+  position: relative;
+  min-width: 0;
+  padding: 0.48rem 0.5rem;
+  border: 0;
+  border-inline-end: 1px solid var(--dm-code-line);
+  background: transparent;
+  color: var(--dm-code-muted);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 500;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition:
+    color 0.18s ease,
+    background-color 0.18s ease;
+}
+
+.flow-step-btn:last-child {
+  border-inline-end: 0;
+}
+
+.flow-step-btn:hover {
+  color: var(--dm-code-fg);
+  background: rgb(255 255 255 / 0.04);
+}
+
+.flow-step-btn[aria-pressed='true'] {
+  color: #e2e8f0;
+  background: rgb(37 99 235 / 0.16);
+}
+
+.flow-step-btn[aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  border-block-end: 2px solid #38bdf8;
+}
+
+.hero-flow-canvas {
+  padding: 0.5rem 0.55rem 0.35rem;
+}
+
+.flow-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.flow-card {
+  fill: #111a2c;
+  stroke: #2c3b57;
+  stroke-width: 1.25;
+  transition:
+    stroke 0.25s ease,
+    fill 0.25s ease,
+    opacity 0.25s ease;
+}
+
+.flow-card-core {
+  fill: #132038;
+  stroke: #3b82f6;
+  stroke-width: 1.5;
+}
+
+.flow-card-prod {
+  fill: #181320;
+  stroke: rgb(248 113 113 / 0.48);
+  stroke-dasharray: 4 3;
+}
+
+.flow-title {
+  fill: #f1f5f9;
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 650;
+}
+
+.flow-mono {
+  font-family: var(--font-mono);
+}
+
+.flow-core-main {
+  fill: #f8fafc;
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.flow-sub {
+  fill: #94a3b8;
+  font-family: var(--font-mono);
+  font-size: 8.4px;
+  transition: fill 0.25s ease, opacity 0.25s ease;
+}
+
+.flow-sub-dev {
+  fill: #6ee7b7;
+}
+
+.flow-sub-prod {
+  fill: #fca5a5;
+}
+
+.flow-chip {
+  fill: rgb(56 189 248 / 0.12);
+  stroke: rgb(56 189 248 / 0.4);
+  stroke-width: 0.9;
+  transition: fill 0.25s ease, stroke 0.25s ease;
+}
+
+.flow-chip-gate {
+  fill: rgb(16 185 129 / 0.12);
+  stroke: rgb(52 211 153 / 0.42);
+}
+
+.flow-chip-text {
+  font-family: var(--font-mono);
+  font-size: 8.2px;
+  font-weight: 650;
+  letter-spacing: 0.03em;
+}
+
+.flow-chip-key-text {
+  fill: #7dd3fc;
+}
+
+.flow-chip-gate-text {
+  fill: #6ee7b7;
+}
+
+.flow-dot {
+  fill: #64748b;
+  transition: fill 0.25s ease;
+}
+
+.flow-dot-dev {
+  fill: #34d399;
+}
+
+.flow-dot-prod {
+  fill: #f87171;
+}
+
+.flow-wire {
+  stroke: #334155;
+  stroke-width: 1.5;
+  transition: stroke 0.25s ease, opacity 0.25s ease;
+}
+
+.flow-wire-blocked {
+  stroke: rgb(248 113 113 / 0.55);
+  stroke-dasharray: 4 3;
+}
+
+.flow-pulse {
+  stroke: #38bdf8;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-dasharray: 14 74;
+  opacity: 0;
+  transition: opacity 0.25s ease;
+}
+
+.flow-edge-dev .flow-pulse {
+  stroke: #34d399;
+}
+
+.flow-shield-ring {
+  fill: #2a121b;
+  stroke: #f87171;
+  stroke-width: 1.5;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.flow-shield-x {
+  stroke: #fca5a5;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+
+.flow-shield-code {
+  fill: #fca5a5;
+  font-family: var(--font-mono);
+  font-size: 7.8px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.flow-node {
+  transition: opacity 0.25s ease;
+}
+
+/* GUI sub-label state swap */
+.flow-gui-sub-setup {
+  opacity: 0;
+}
+
+.flow-gui-sub-closed {
+  opacity: 1;
+  fill: #cbd5e1;
+}
+
+.hero-flow-stage[data-phase='setup'] .flow-gui-sub-setup {
+  opacity: 1;
+  fill: #7dd3fc;
+}
+
+.hero-flow-stage[data-phase='setup'] .flow-gui-sub-closed {
+  opacity: 0;
+}
+
+/* Phase 1: GUI configures DEV + SSH -> OS Keychain HMAC */
+.hero-flow-stage[data-phase='setup'] .flow-node-gui .flow-card {
+  stroke: #60a5fa;
+  fill: #13233e;
+}
+
+.hero-flow-stage[data-phase='setup'] .flow-dot-gui {
+  fill: #60a5fa;
+}
+
+.hero-flow-stage[data-phase='setup'] .flow-edge-gui .flow-wire {
+  stroke: #60a5fa;
+}
+
+.hero-flow-stage[data-phase='setup'] .flow-edge-gui .flow-pulse {
+  opacity: 1;
+}
+
+.hero-flow-stage[data-phase='setup'] .flow-chip-key {
+  fill: rgb(56 189 248 / 0.24);
+  stroke: #38bdf8;
+}
+
+.hero-flow-stage[data-phase='setup'] .flow-node-agent,
+.hero-flow-stage[data-phase='setup'] .flow-edge-agent {
+  opacity: 0.45;
+}
+
+.hero-flow-stage[data-phase='setup'] .flow-node-dev .flow-card {
+  stroke: rgb(52 211 153 / 0.72);
+}
+
+.hero-flow-stage[data-phase='setup'] .flow-node-prod {
+  opacity: 0.5;
+}
+
+/* Phase 2: GUI closed (0 MB) -> AI Agent binds headless SKILL.md + dataomni */
+.hero-flow-stage[data-phase='closed'] .flow-node-gui,
+.hero-flow-stage[data-phase='query'] .flow-node-gui {
+  opacity: 0.52;
+}
+
+.hero-flow-stage[data-phase='closed'] .flow-node-gui .flow-card,
+.hero-flow-stage[data-phase='query'] .flow-node-gui .flow-card {
+  stroke: #475569;
+  stroke-dasharray: 4 3;
+}
+
+.hero-flow-stage[data-phase='closed'] .flow-edge-gui,
+.hero-flow-stage[data-phase='query'] .flow-edge-gui {
+  opacity: 0.26;
+}
+
+.hero-flow-stage[data-phase='closed'] .flow-node-agent .flow-card,
+.hero-flow-stage[data-phase='query'] .flow-node-agent .flow-card {
+  stroke: #38bdf8;
+  fill: #11243b;
+}
+
+.hero-flow-stage[data-phase='closed'] .flow-dot-agent,
+.hero-flow-stage[data-phase='query'] .flow-dot-agent {
+  fill: #38bdf8;
+}
+
+.hero-flow-stage[data-phase='closed'] .flow-edge-agent .flow-wire,
+.hero-flow-stage[data-phase='query'] .flow-edge-agent .flow-wire {
+  stroke: #38bdf8;
+}
+
+.hero-flow-stage[data-phase='closed'] .flow-edge-agent .flow-pulse,
+.hero-flow-stage[data-phase='query'] .flow-edge-agent .flow-pulse {
+  opacity: 1;
+}
+
+.hero-flow-stage[data-phase='closed'] .flow-node-dev {
+  opacity: 0.72;
+}
+
+.hero-flow-stage[data-phase='closed'] .flow-node-prod {
+  opacity: 0.45;
+}
+
+/* Phase 3: Live AI query -> DEV JSON OK, PROD hidden & writes refused (exit 3) */
+.hero-flow-stage[data-phase='query'] .flow-edge-dev .flow-wire {
+  stroke: #34d399;
+}
+
+.hero-flow-stage[data-phase='query'] .flow-edge-dev .flow-pulse {
+  opacity: 1;
+}
+
+.hero-flow-stage[data-phase='query'] .flow-node-dev .flow-card {
+  stroke: #34d399;
+  fill: #0f2622;
+}
+
+.hero-flow-stage[data-phase='query'] .flow-chip-gate {
+  fill: rgb(16 185 129 / 0.24);
+  stroke: #34d399;
+}
+
+.hero-flow-stage[data-phase='query'] .flow-node-prod {
+  opacity: 0.58;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .flow-pulse {
+    animation: flow-packet 1.65s linear infinite;
+  }
+
+  .hero-flow-stage[data-phase='query'] .flow-shield-ring {
+    animation: flow-shield-pulse 2.2s ease-in-out infinite;
+  }
+}
+
+.hero-flow-stage.is-paused .flow-pulse,
+.hero-flow-stage.is-paused .flow-shield-ring {
+  animation-play-state: paused;
+}
+
+.hero-flow-console {
+  display: grid;
+  border-top: 1px solid var(--dm-code-line);
+  background: rgb(8 13 24 / 0.85);
+}
+
+.flow-log-panel {
+  grid-area: 1 / 1;
+  margin: 0;
+  padding: 0.65rem 0.85rem;
+  font-family: var(--font-mono);
+  font-size: 0.73rem;
+  line-height: 1.58;
+  color: var(--dm-code-fg);
+  overflow-x: auto;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+
+.flow-log-panel.is-active {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.hero-flow-console .code-error {
+  display: inline-block;
+  padding: 0.01rem 0.36rem;
+  border-radius: 4px;
+  background: rgb(239 68 68 / 0.16);
+  border: 1px solid rgb(248 113 113 / 0.36);
+  color: #fca5a5;
+}
+
+.hero-flow-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.9rem;
+  padding: 0.44rem 0.85rem;
+  background: var(--dm-code-bar);
+  border-top: 1px solid var(--dm-code-line);
+  font-size: 0.76rem;
+}
+
+.hero-flow-foot a {
+  color: #7dd3fc;
+  font-weight: 550;
+  text-decoration: none;
+}
+
+.hero-flow-foot a:hover {
+  text-decoration: underline;
+}
+
 /* Flowing Border-Beam Trust Cards */
 @keyframes trust-beam-spin {
   to {
@@ -511,10 +1002,10 @@ a:hover {
 
 .trust-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   grid-auto-rows: 1fr;
   gap: 0.72rem;
-  margin: 0;
+  margin: 0 0 clamp(1.35rem, 2.8vw, 1.85rem);
 }
 
 .trust-item {
@@ -992,12 +1483,24 @@ a:hover {
   line-height: 1.64;
 }
 
+.ai-hero-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.02fr) minmax(0, 1.08fr);
+  gap: clamp(1.35rem, 3vw, 2.25rem);
+  align-items: center;
+  margin-block-end: clamp(1.75rem, 3.6vw, 2.4rem);
+}
+
+.ai-hero-copy {
+  min-inline-size: 0;
+}
+
 .ai-hero-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.65rem 1rem;
-  margin-block-end: clamp(2rem, 4vw, 2.75rem);
+  margin-block-end: 0;
 }
 
 .ai-loop-block {
@@ -2721,12 +3224,17 @@ details:not([open])::details-content {
 
 @media (max-width: 960px) {
   .hero-top-grid,
+  .ai-hero-grid,
   .ecosystem-grid,
   .install-grid,
   .docs-layout,
   .ai-steps-grid,
   .ai-paths-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .trust-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .workflow-row,
@@ -2796,7 +3304,13 @@ details:not([open])::details-content {
   }
 
   .trust-grid {
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.55rem;
+  }
+
+  .flow-step-btn {
+    font-size: 0.68rem;
+    padding: 0.44rem 0.3rem;
   }
 
   .trust-item {
