@@ -69,6 +69,13 @@ impl Locale {
       Self::Zh => "/assets/og-zh.png",
     }
   }
+
+  pub fn og_ai_image_path(self) -> &'static str {
+    match self {
+      Self::En => "/assets/og-ai-en.png",
+      Self::Zh => "/assets/og-ai-zh.png",
+    }
+  }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -185,6 +192,7 @@ pub struct AiWorkflowCopy {
   pub locale: Locale,
   pub meta_title: &'static str,
   pub meta_description: &'static str,
+  pub og_image_alt: &'static str,
   pub breadcrumb_home: &'static str,
   pub breadcrumb_current: &'static str,
   pub eyebrow: &'static str,
@@ -1898,6 +1906,7 @@ pub static EN_AI_WORKFLOW: AiWorkflowCopy = AiWorkflowCopy {
   locale: Locale::En,
   meta_title: "AI Headless DB Workflow — DataOmni CLI, SKILL.md & MCP",
   meta_description: "Configure test DBs & SSH once in DataOmni, close the GUI, and let Claude Code, Codex, or Cursor query headlessly via CLI + SKILL.md or MCP with PROD hidden.",
+  og_image_alt: "DataOmni AI Headless Workflow — configure test DBs once, close the GUI, and let AI agents query safely via CLI, SKILL.md, or MCP with PROD hidden",
   breadcrumb_home: "Home",
   breadcrumb_current: "AI Headless Workflow",
   eyebrow: "HEADLESS CLI · SKILL.md · STDIO MCP · PROD HIDDEN",
@@ -1954,6 +1963,7 @@ pub static ZH_AI_WORKFLOW: AiWorkflowCopy = AiWorkflowCopy {
   locale: Locale::Zh,
   meta_title: "AI 无头查库工作流 — DataOmni CLI、SKILL.md 与只读 MCP",
   meta_description: "在 DataOmni 配好测试库与 SSH 后即可关闭界面，将只读 dataomni CLI、SKILL.md 或 stdio MCP 交给 Claude Code、Codex 与 Cursor 自动化查库，系统钥匙串存密、生产库物理隐身。",
+  og_image_alt: "DataOmni AI 无头查库工作流示意图（GUI 配好测试库即可关闭，AI 经只读 CLI / SKILL.md / MCP 查库且生产库物理隐身）",
   breadcrumb_home: "首页",
   breadcrumb_current: "AI 无头查库工作流",
   eyebrow: "无头 CLI · SKILL.md · STDIO MCP · 生产库隐身",

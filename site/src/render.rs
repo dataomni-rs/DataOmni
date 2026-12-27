@@ -8,6 +8,7 @@ use crate::docs::{
 use std::fmt::Write;
 
 pub const SITE_ORIGIN: &str = "https://dataomni.dev";
+pub const CF_PAGES_HOST: &str = "dataomni-site.pages.dev";
 pub const DOWNLOAD_ORIGIN: &str = "https://dl.dataomni.dev";
 pub const REPO_URL: &str = "https://github.com/dataomni-rs/DataOmni";
 pub const TAP_REPO_URL: &str = "https://github.com/dataomni-rs/homebrew-tap";
@@ -1800,7 +1801,7 @@ fn render_mcp_switcher(
 fn render_doc_structured_data(
   page: &DocPage,
   version: &str,
-  released_at: &str,
+  site_updated_at: &str,
   canonical_url: &str,
   og_image_url: &str,
 ) -> Result<String, std::fmt::Error> {
@@ -1810,6 +1811,9 @@ fn render_doc_structured_data(
     Locale::Zh => "DataOmni 首页",
   };
   let docs_url = format!("{SITE_ORIGIN}{}", DocSlug::Quickstart.path(page.locale));
+  let doc_published_at = "2026-11-17";
+  let effective_modified =
+    if site_updated_at < doc_published_at { doc_published_at } else { site_updated_at };
 
   let mut json = String::with_capacity(3072);
   write!(json, "{{\"@context\":\"https://schema.org\",\"@graph\":[")?;
@@ -1852,13 +1856,13 @@ fn render_doc_structured_data(
   let title_prop = if page.slug == DocSlug::Privacy { "name" } else { "headline" };
   write!(
     json,
-    "{{\"@type\":\"{schema_type}\",\"{title_prop}\":\"{}\",\"description\":\"{}\",\"url\":\"{}\",\"inLanguage\":\"{}\",\"image\":\"{}\",\"datePublished\":\"2026-11-17\",\"dateModified\":\"{}\",\"author\":{{\"@id\":\"{SITE_ORIGIN}/#organization\"}},\"publisher\":{{\"@id\":\"{SITE_ORIGIN}/#organization\"}},\"isPartOf\":{{\"@id\":\"{SITE_ORIGIN}/#website\"}},\"about\":{{\"@id\":\"{SITE_ORIGIN}/#software\"}}}}",
+    "{{\"@type\":\"{schema_type}\",\"{title_prop}\":\"{}\",\"description\":\"{}\",\"url\":\"{}\",\"inLanguage\":\"{}\",\"image\":\"{}\",\"datePublished\":\"{doc_published_at}\",\"dateModified\":\"{}\",\"author\":{{\"@id\":\"{SITE_ORIGIN}/#organization\"}},\"publisher\":{{\"@id\":\"{SITE_ORIGIN}/#organization\"}},\"isPartOf\":{{\"@id\":\"{SITE_ORIGIN}/#website\"}},\"about\":{{\"@id\":\"{SITE_ORIGIN}/#software\"}}}}",
     escape_json_str(page.title),
     escape_json_str(page.meta_description),
     escape_json_str(canonical_url),
     escape_json_str(page.locale.html_lang()),
     escape_json_str(og_image_url),
-    escape_json_str(released_at),
+    escape_json_str(effective_modified),
   )?;
   write!(json, "]}}")?;
   Ok(json)
@@ -1867,7 +1871,7 @@ fn render_doc_structured_data(
 pub fn render_doc_page(
   page: &DocPage,
   version: &str,
-  released_at: &str,
+  site_updated_at: &str,
   asset_versions: &AssetVersions,
 ) -> Result<String, std::fmt::Error> {
   let copy = match page.locale {
@@ -1882,7 +1886,7 @@ pub fn render_doc_page(
   let canonical_url = format!("{SITE_ORIGIN}{canonical_path}");
   let og_image_url = format!("{SITE_ORIGIN}{}", page.locale.og_image_path());
   let structured_data =
-    render_doc_structured_data(page, version, released_at, &canonical_url, &og_image_url)?;
+    render_doc_structured_data(page, version, site_updated_at, &canonical_url, &og_image_url)?;
   let install_href = format!("{}#install", page.locale.canonical_path());
 
   let mut html = String::with_capacity(40_960);
@@ -1935,7 +1939,7 @@ pub fn render_doc_page(
   writeln!(
     html,
     "  <meta property=\"og:image:alt\" content=\"{}\">",
-    escape_html(copy.og_image_alt)
+    escape_html(page.meta_title)
   )?;
   writeln!(html, "  <meta name=\"twitter:card\" content=\"summary_large_image\">")?;
   writeln!(html, "  <meta name=\"twitter:title\" content=\"{}\">", escape_html(page.meta_title))?;
@@ -1948,7 +1952,7 @@ pub fn render_doc_page(
   writeln!(
     html,
     "  <meta name=\"twitter:image:alt\" content=\"{}\">",
-    escape_html(copy.og_image_alt)
+    escape_html(page.meta_title)
   )?;
   writeln!(html, "  <link rel=\"icon\" href=\"/favicon.ico\" sizes=\"any\">")?;
   writeln!(
@@ -2419,11 +2423,14 @@ pub fn render_doc_page(
 fn render_ai_workflow_structured_data(
   page: &AiWorkflowCopy,
   version: &str,
-  released_at: &str,
+  site_updated_at: &str,
   canonical_url: &str,
   og_image_url: &str,
 ) -> Result<String, std::fmt::Error> {
   let home_url = format!("{SITE_ORIGIN}{}", page.locale.canonical_path());
+  let published_at = "2026-12-27";
+  let effective_modified =
+    if site_updated_at < published_at { published_at } else { site_updated_at };
   let mut json = String::with_capacity(4096);
   write!(json, "{{\"@context\":\"https://schema.org\",\"@graph\":[")?;
   render_organization_node(&mut json)?;
@@ -2446,13 +2453,13 @@ fn render_ai_workflow_structured_data(
   )?;
   write!(
     json,
-    "{{\"@type\":\"WebPage\",\"name\":\"{}\",\"description\":\"{}\",\"url\":\"{}\",\"inLanguage\":\"{}\",\"image\":\"{}\",\"datePublished\":\"2026-12-27\",\"dateModified\":\"{}\",\"isPartOf\":{{\"@id\":\"{SITE_ORIGIN}/#website\"}},\"about\":{{\"@id\":\"{SITE_ORIGIN}/#software\"}}}},",
+    "{{\"@type\":\"WebPage\",\"name\":\"{}\",\"description\":\"{}\",\"url\":\"{}\",\"inLanguage\":\"{}\",\"image\":\"{}\",\"datePublished\":\"{published_at}\",\"dateModified\":\"{}\",\"isPartOf\":{{\"@id\":\"{SITE_ORIGIN}/#website\"}},\"about\":{{\"@id\":\"{SITE_ORIGIN}/#software\"}}}},",
     escape_json_str(page.meta_title),
     escape_json_str(page.meta_description),
     escape_json_str(canonical_url),
     escape_json_str(page.locale.html_lang()),
     escape_json_str(og_image_url),
-    escape_json_str(released_at),
+    escape_json_str(effective_modified),
   )?;
   write!(
     json,
@@ -2480,7 +2487,7 @@ fn render_ai_workflow_structured_data(
 pub fn render_ai_workflow_page(
   locale: Locale,
   version: &str,
-  released_at: &str,
+  site_updated_at: &str,
   asset_versions: &AssetVersions,
 ) -> Result<String, std::fmt::Error> {
   let copy = match locale {
@@ -2494,9 +2501,14 @@ pub fn render_ai_workflow_page(
   let canonical_path = locale.ai_workflow_path();
   let alternate_path = alt_locale.ai_workflow_path();
   let canonical_url = format!("{SITE_ORIGIN}{canonical_path}");
-  let og_image_url = format!("{SITE_ORIGIN}{}", locale.og_image_path());
-  let structured_data =
-    render_ai_workflow_structured_data(page, version, released_at, &canonical_url, &og_image_url)?;
+  let og_image_url = format!("{SITE_ORIGIN}{}", locale.og_ai_image_path());
+  let structured_data = render_ai_workflow_structured_data(
+    page,
+    version,
+    site_updated_at,
+    &canonical_url,
+    &og_image_url,
+  )?;
 
   let home_path = locale.canonical_path();
   let docs_root = DocSlug::Quickstart.path(locale);
@@ -2563,7 +2575,7 @@ pub fn render_ai_workflow_page(
   writeln!(
     html,
     "  <meta property=\"og:image:alt\" content=\"{}\">",
-    escape_html(copy.og_image_alt)
+    escape_html(page.og_image_alt)
   )?;
   writeln!(html, "  <meta name=\"twitter:card\" content=\"summary_large_image\">")?;
   writeln!(html, "  <meta name=\"twitter:title\" content=\"{}\">", escape_html(page.meta_title))?;
@@ -2576,7 +2588,7 @@ pub fn render_ai_workflow_page(
   writeln!(
     html,
     "  <meta name=\"twitter:image:alt\" content=\"{}\">",
-    escape_html(copy.og_image_alt)
+    escape_html(page.og_image_alt)
   )?;
   writeln!(html, "  <link rel=\"icon\" href=\"/favicon.ico\" sizes=\"any\">")?;
   writeln!(
@@ -3305,7 +3317,21 @@ pub fn render_robots_txt() -> String {
   format!("User-agent: *\nAllow: /\n\nSitemap: {SITE_ORIGIN}/sitemap.xml\n")
 }
 
-pub fn render_sitemap_xml(released_at: &str) -> String {
+pub fn render_cloudflare_headers() -> String {
+  format!("https://{CF_PAGES_HOST}/*\n  X-Robots-Tag: noindex\n")
+}
+
+pub fn render_cloudflare_redirects() -> String {
+  concat!(
+    "/docs /docs/quickstart/ 301\n",
+    "/docs/ /docs/quickstart/ 301\n",
+    "/zh/docs /zh/docs/quickstart/ 301\n",
+    "/zh/docs/ /zh/docs/quickstart/ 301\n",
+  )
+  .to_string()
+}
+
+pub fn render_sitemap_xml(site_updated_at: &str) -> String {
   let mut xml = String::with_capacity(6144);
   let _ = writeln!(xml, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
   let _ = writeln!(
@@ -3316,7 +3342,7 @@ pub fn render_sitemap_xml(released_at: &str) -> String {
     let loc = format!("{SITE_ORIGIN}{}", copy.locale.canonical_path());
     let _ = writeln!(xml, "  <url>");
     let _ = writeln!(xml, "    <loc>{}</loc>", escape_html(&loc));
-    let _ = writeln!(xml, "    <lastmod>{}</lastmod>", escape_html(released_at));
+    let _ = writeln!(xml, "    <lastmod>{}</lastmod>", escape_html(site_updated_at));
     let _ =
       writeln!(xml, "    <xhtml:link rel=\"alternate\" hreflang=\"en\" href=\"{SITE_ORIGIN}/\"/>");
     let _ = writeln!(
@@ -3342,7 +3368,7 @@ pub fn render_sitemap_xml(released_at: &str) -> String {
   for loc in [&ai_en_url, &ai_zh_url] {
     let _ = writeln!(xml, "  <url>");
     let _ = writeln!(xml, "    <loc>{}</loc>", escape_html(loc));
-    let _ = writeln!(xml, "    <lastmod>{}</lastmod>", escape_html(released_at));
+    let _ = writeln!(xml, "    <lastmod>{}</lastmod>", escape_html(site_updated_at));
     let _ = writeln!(
       xml,
       "    <xhtml:link rel=\"alternate\" hreflang=\"en\" href=\"{}\"/>",
@@ -3367,7 +3393,7 @@ pub fn render_sitemap_xml(released_at: &str) -> String {
     for loc in [&en_url, &zh_url] {
       let _ = writeln!(xml, "  <url>");
       let _ = writeln!(xml, "    <loc>{}</loc>", escape_html(loc));
-      let _ = writeln!(xml, "    <lastmod>{}</lastmod>", escape_html(released_at));
+      let _ = writeln!(xml, "    <lastmod>{}</lastmod>", escape_html(site_updated_at));
       let _ = writeln!(
         xml,
         "    <xhtml:link rel=\"alternate\" hreflang=\"en\" href=\"{}\"/>",
