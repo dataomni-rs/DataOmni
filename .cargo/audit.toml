@@ -43,6 +43,12 @@ ignore = [
   "RUSTSEC-2026-0371",
   "RUSTSEC-2026-0372",
 
+  # zbus 5.19.0（Linux/BSD 侧经 tauri-plugin-opener 2.5.5 与 keyring 4.2.0 -> secret-service 5.2.0 引入；上游稳定版尚未升至 zbus >=6.9.0）：
+  # RUSTSEC-2026-0724（GHSA-pw6x-mf6v-82h4，CVSS 5.5，AV:L/C:N/I:N/A:H）：收到未知头字段/标志的 D-Bus 消息时会断开连接。
+  # macOS / Windows 不编译 zbus；Linux 侧本应用仅作为单用户桌面客户端连接当前用户的私有 session bus，不注册 system bus 服务，
+  # 且漏洞仅影响连接可用性，不涉及凭据泄露或篡改。等 tauri-plugin-opener 与 keyring 稳定版升至 zbus >=6.9.0 后移除。
+  "RUSTSEC-2026-0724",
+
   # glib 0.18.5（Linux 侧 wry / webkit2gtk 2.0.2 -> gtk 0.18）：
   # VariantStrIter 的 Iterator 实现存在 unsound（RUSTSEC-2024-0429），本应用及 Tauri/wry 均不调用 VariantStrIter。
   # webkit2gtk 2.0 绑定固定在 gtk-rs 0.18 世代。
