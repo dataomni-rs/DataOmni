@@ -2363,7 +2363,7 @@ const EN_PRIVACY_SECTIONS: &[DocSection] = &[
       DocBlock::Callout {
         tone: CalloutTone::Guardrail,
         title: "Production connections are physically invisible to AI Agents",
-        body: "Every connection defaults to Agent access OFF. Enabling CLI or MCP access signs an HMAC-SHA256 grant with a key stored in your OS keychain — editing connections.json on disk cannot forge access. Connections marked PROD return not_found to both dataomni cli and dataomni mcp, and permitted non-PROD sessions enforce read-only transactions plus statement risk gates.",
+        body: "Every connection defaults to Agent access OFF. Enabling CLI or MCP access signs an HMAC-SHA256 grant with a key stored in your OS keychain — editing connections.json on disk cannot forge access. Connections marked PROD return not_found to both headless dataomni CLI and dataomni mcp, and permitted non-PROD sessions enforce read-only transactions plus statement risk gates.",
       },
       DocBlock::Bullets(&[
         "Strict WebView Content Security Policy: Bundled with default-src 'self' and script-src 'self'; the frontend WebView makes zero external fetch/WebSocket calls, holds zero sql:* plugin permissions, and is blocked from reading or writing the application config directory.",
@@ -2491,7 +2491,7 @@ const ZH_PRIVACY_SECTIONS: &[DocSection] = &[
       DocBlock::Callout {
         tone: CalloutTone::Guardrail,
         title: "生产环境（PROD）对命令行与 MCP 物理不可见",
-        body: "所有连接默认关闭命令行与 MCP 访问；开启时由系统钥匙串中的密钥签发 HMAC-SHA256 凭证，直接篡改磁盘上的 connections.json 无法伪造提权。标为 PROD 的生产连接对 dataomni cli 与 dataomni mcp 一律返回 not_found，已授权的非生产连接全程叠加只读事务与语句风险门禁。",
+        body: "所有连接默认关闭命令行与 MCP 访问；开启时由系统钥匙串中的密钥签发 HMAC-SHA256 凭证，直接篡改磁盘上的 connections.json 无法伪造提权。标为 PROD 的生产连接对无头 dataomni CLI 与 dataomni mcp 一律返回 not_found，已授权的非生产连接全程叠加只读事务与语句风险门禁。",
       },
       DocBlock::Bullets(&[
         "严格 WebView 内容安全策略（CSP）：启用 default-src 'self' 与 script-src 'self'，前端零外部网络调用、零 sql:* 插件权限，且后端文件读写命令显式拦截针对应用配置目录的访问。",

@@ -1,7 +1,10 @@
 use crate::content::{
-  Locale, PageCopy, ServerKind, SupportLevel, TrustIcon, WorkflowStory, EN_COPY, ZH_COPY,
+  ai_workflow_copy, AiLoopStep, AiWorkflowCopy, Locale, PageCopy, ServerKind, SupportLevel,
+  TrustIcon, WorkflowStory, EN_AI_WORKFLOW, EN_COPY, ZH_COPY,
 };
-use crate::docs::{doc_page, CalloutTone, CodeLang, DocBlock, DocPage, DocSlug, ALL_DOC_SLUGS};
+use crate::docs::{
+  doc_page, CalloutTone, CodeLang, CodeTab, DocBlock, DocPage, DocSlug, ALL_DOC_SLUGS,
+};
 use std::fmt::Write;
 
 pub const SITE_ORIGIN: &str = "https://dataomni.dev";
@@ -134,18 +137,198 @@ fn render_schema_codegen() -> &'static str {
 fn render_agents_cli(cli_comment: &str) -> String {
   format!(
     concat!(
-      "<span class=\"tok-prompt\">$</span> <span class=\"tok-cmd\">dataomni cli connections</span>\n",
+      "<span class=\"tok-prompt\">$</span> <span class=\"tok-cmd\">dataomni</span> <span class=\"tok-type\">connections</span>\n",
       "[{{<span class=\"tok-prop\">&quot;name&quot;</span>:<span class=\"tok-str\">&quot;shop_dev&quot;</span>,<span class=\"tok-prop\">&quot;db_type&quot;</span>:<span class=\"tok-str\">&quot;postgres&quot;</span>,<span class=\"tok-prop\">&quot;access&quot;</span>:<span class=\"tok-str\">&quot;read_only&quot;</span>}}]\n\n",
-      "<span class=\"tok-prompt\">$</span> <span class=\"tok-cmd\">dataomni cli query</span> shop_dev <span class=\"tok-str\">&quot;SELECT id, total FROM orders LIMIT 2&quot;</span>\n",
+      "<span class=\"tok-prompt\">$</span> <span class=\"tok-cmd\">dataomni</span> <span class=\"tok-type\">query</span> shop_dev <span class=\"tok-str\">&quot;SELECT id, total FROM orders LIMIT 2&quot;</span>\n",
       "{{<span class=\"tok-prop\">&quot;columns&quot;</span>:[<span class=\"tok-str\">&quot;id&quot;</span>,<span class=\"tok-str\">&quot;total&quot;</span>],\n",
       " <span class=\"tok-prop\">&quot;rows&quot;</span>:[[<span class=\"tok-num\">1</span>,<span class=\"tok-num\">1467</span>],[<span class=\"tok-num\">2</span>,<span class=\"tok-num\">1032.5</span>]],<span class=\"tok-prop\">&quot;truncated&quot;</span>:<span class=\"tok-num\">false</span>}}\n\n",
-      "<span class=\"tok-prompt\">$</span> <span class=\"tok-cmd\">dataomni cli query</span> shop_dev <span class=\"tok-str\">&quot;DELETE FROM orders&quot;</span>\n",
+      "<span class=\"tok-prompt\">$</span> <span class=\"tok-cmd\">dataomni</span> <span class=\"tok-type\">query</span> shop_dev <span class=\"tok-str\">&quot;DELETE FROM orders&quot;</span>\n",
       "<span class=\"tok-err\">refused: statement is not read-only (exit code 3)</span>\n\n",
       "<span class=\"code-comment\">{}</span>\n",
-      "<span class=\"tok-prompt\">$</span> <span class=\"tok-cmd\">dataomni cli guide</span>"
+      "<span class=\"tok-prompt\">$</span> <span class=\"tok-cmd\">dataomni</span> <span class=\"tok-type\">guide</span> <span class=\"tok-kw\">&gt;</span> ~/.claude/skills/dataomni/SKILL.md"
     ),
     escape_html(cli_comment)
   )
+}
+
+fn render_ai_walkthrough_terminal(locale: Locale) -> String {
+  let (c1, c2, c3, c4) = match locale {
+    Locale::En => (
+      "# 1. Discover unlocked test DBs (shop_prod is physically omitted)",
+      "# 2. Read real columns before writing SQL",
+      "# 3. Query with safe :name bind parameters (values never logged)",
+      "# 4. Writes & DDL are refused before touching the database",
+    ),
+    Locale::Zh => (
+      "# 1. 发现已开放的测试库（生产库 shop_prod 物理隐身）",
+      "# 2. 写 SQL 前先读真实表结构，不靠猜字段名",
+      "# 3. 使用 :name 命名绑定参数安全查询（参数值绝不入日志）",
+      "# 4. 任何写语句或 DDL 在接触数据库前直接硬拦截",
+    ),
+  };
+  format!(
+    concat!(
+      "<span class=\"code-comment\">{}</span>\n",
+      "<span class=\"tok-prompt\">$</span> <span class=\"tok-cmd\">dataomni</span> <span class=\"tok-type\">connections</span>\n",
+      "[{{<span class=\"tok-prop\">&quot;name&quot;</span>:<span class=\"tok-str\">&quot;shop_dev&quot;</span>,<span class=\"tok-prop\">&quot;db_type&quot;</span>:<span class=\"tok-str\">&quot;postgres&quot;</span>,\n",
+      "  <span class=\"tok-prop\">&quot;ssh_tunnel&quot;</span>:<span class=\"tok-kw\">true</span>,<span class=\"tok-prop\">&quot;access&quot;</span>:<span class=\"tok-str\">&quot;read_only&quot;</span>}}]\n\n",
+      "<span class=\"code-comment\">{}</span>\n",
+      "<span class=\"tok-prompt\">$</span> <span class=\"tok-cmd\">dataomni</span> <span class=\"tok-type\">schema</span> shop_dev orders\n",
+      "{{<span class=\"tok-prop\">&quot;table&quot;</span>:<span class=\"tok-str\">&quot;public.orders&quot;</span>,<span class=\"tok-prop\">&quot;pk&quot;</span>:[<span class=\"tok-str\">&quot;id&quot;</span>],\n",
+      " <span class=\"tok-prop\">&quot;columns&quot;</span>:[<span class=\"tok-str\">&quot;id&quot;</span>,<span class=\"tok-str\">&quot;tenant_id&quot;</span>,<span class=\"tok-str\">&quot;status&quot;</span>,<span class=\"tok-str\">&quot;total&quot;</span>]}}\n\n",
+      "<span class=\"code-comment\">{}</span>\n",
+      "<span class=\"tok-prompt\">$</span> <span class=\"tok-cmd\">dataomni</span> <span class=\"tok-type\">query</span> shop_dev <span class=\"tok-kw\">\\</span>\n",
+      "  <span class=\"tok-str\">&quot;SELECT status, COUNT(*) FROM orders</span>\n",
+      "   <span class=\"tok-str\">WHERE tenant_id = :t GROUP BY status&quot;</span> <span class=\"tok-attr\">--param</span> <span class=\"tok-prop\">t</span>=<span class=\"tok-num\">1001</span>\n",
+      "{{<span class=\"tok-prop\">&quot;columns&quot;</span>:[<span class=\"tok-str\">&quot;status&quot;</span>,<span class=\"tok-str\">&quot;count&quot;</span>],\n",
+      " <span class=\"tok-prop\">&quot;rows&quot;</span>:[[<span class=\"tok-str\">&quot;paid&quot;</span>,<span class=\"tok-num\">842</span>],[<span class=\"tok-str\">&quot;pending&quot;</span>,<span class=\"tok-num\">19</span>]],<span class=\"tok-prop\">&quot;truncated&quot;</span>:<span class=\"tok-kw\">false</span>}}\n\n",
+      "<span class=\"code-comment\">{}</span>\n",
+      "<span class=\"tok-prompt\">$</span> <span class=\"tok-cmd\">dataomni</span> <span class=\"tok-type\">query</span> shop_dev <span class=\"tok-str\">&quot;UPDATE orders SET status = &#39;paid&#39;&quot;</span>\n",
+      "<span class=\"tok-err\">refused: statement is not read-only (exit code 3)</span>"
+    ),
+    escape_html(c1),
+    escape_html(c2),
+    escape_html(c3),
+    escape_html(c4),
+  )
+}
+
+fn render_agents_workflow_story(html: &mut String, copy: &PageCopy) -> Result<(), std::fmt::Error> {
+  let ai_path = copy.locale.ai_workflow_path();
+  let cli_path = DocSlug::Cli.path(copy.locale);
+  let mcp_path = DocSlug::Mcp.path(copy.locale);
+
+  writeln!(html, "            <div class=\"workflow-story\">")?;
+  writeln!(html, "              <h3>{}</h3>", escape_html(copy.wf_agents.title))?;
+  writeln!(
+    html,
+    "              <p class=\"workflow-lead\">{}</p>",
+    escape_html(copy.wf_agents.lead)
+  )?;
+  writeln!(html, "              <ol class=\"ai-loop-mini\" role=\"list\">")?;
+  for step in copy.agents_loop_steps {
+    writeln!(html, "                <li class=\"ai-loop-mini-item\">")?;
+    writeln!(
+      html,
+      "                  <span class=\"ai-loop-mini-num\" aria-hidden=\"true\">{}</span>",
+      escape_html(step.number)
+    )?;
+    writeln!(
+      html,
+      "                  <strong class=\"ai-loop-mini-title\">{}</strong>",
+      escape_html(step.title)
+    )?;
+    writeln!(
+      html,
+      "                  <span class=\"ai-loop-mini-badge\">{}</span>",
+      escape_html(step.badge)
+    )?;
+    writeln!(html, "                </li>")?;
+  }
+  writeln!(html, "              </ol>")?;
+  writeln!(html, "              <ul class=\"workflow-bullets\">")?;
+  for bullet in copy.wf_agents.bullets {
+    writeln!(html, "                <li>{}</li>", escape_html(bullet))?;
+  }
+  writeln!(html, "              </ul>")?;
+  writeln!(html, "              <div class=\"workflow-actions\">")?;
+  writeln!(
+    html,
+    "                <a class=\"btn-secondary workflow-action-primary\" href=\"{ai_path}\">{} <span aria-hidden=\"true\">→</span></a>",
+    escape_html(copy.agents_guide_cta)
+  )?;
+  writeln!(
+    html,
+    "                <a class=\"workflow-action-link\" href=\"/SKILL.md\">{}</a>",
+    escape_html(copy.agents_skill_cta)
+  )?;
+  writeln!(
+    html,
+    "                <a class=\"workflow-action-link\" href=\"{cli_path}\">{}</a>",
+    escape_html(copy.agents_cli_docs_cta)
+  )?;
+  writeln!(
+    html,
+    "                <a class=\"workflow-action-link\" href=\"{mcp_path}\">{}</a>",
+    escape_html(copy.agents_mcp_docs_cta)
+  )?;
+  writeln!(html, "              </div>")?;
+  writeln!(html, "            </div>")?;
+  Ok(())
+}
+
+fn render_tabbed_code_panel(
+  html: &mut String,
+  copy: &PageCopy,
+  locale: Locale,
+  id_prefix: &str,
+  label: &str,
+  tabs: &[CodeTab],
+  version: &str,
+) -> Result<(), std::fmt::Error> {
+  let has_any_copy = tabs.iter().any(|tab| tab.copy_text.is_some());
+  let default_copy =
+    tabs.first().and_then(|tab| tab.copy_text).map(|text| expand_version(text, version));
+  let tablist_aria = match locale {
+    Locale::En => format!("{label} — operating system"),
+    Locale::Zh => format!("{label} — 操作系统切换"),
+  };
+  writeln!(html, "          <div class=\"code-panel docs-code-panel\" data-code-tabs>")?;
+  writeln!(html, "            <div class=\"code-panel-bar\">")?;
+  writeln!(
+    html,
+    "              <span class=\"panel-bar-title\"><span class=\"win-dots\" aria-hidden=\"true\"><i></i><i></i><i></i></span><span>{}</span></span>",
+    escape_html(label)
+  )?;
+  if has_any_copy {
+    let hidden_btn = if default_copy.is_some() { "" } else { " hidden" };
+    writeln!(
+      html,
+      "              <button class=\"copy-btn\" type=\"button\" data-code-copy-btn data-copy-text=\"{}\" data-default-label=\"{}\" data-copied-label=\"{}\"{hidden_btn}>{}</button>",
+      escape_html(default_copy.as_deref().unwrap_or("")),
+      escape_html(copy.copy_label),
+      escape_html(copy.copied_label),
+      escape_html(copy.copy_label)
+    )?;
+  }
+  writeln!(html, "            </div>")?;
+  writeln!(
+    html,
+    "            <div class=\"code-tab-bar\" role=\"tablist\" aria-label=\"{}\">",
+    escape_html(&tablist_aria)
+  )?;
+  for (tab_idx, tab) in tabs.iter().enumerate() {
+    let tab_dom_id = format!("code-tab-{id_prefix}-{}", tab.id);
+    let selected = if tab_idx == 0 { "true" } else { "false" };
+    let tabindex = if tab_idx == 0 { "0" } else { "-1" };
+    let primary_os = tab.os_targets.split_whitespace().next().unwrap_or("macos");
+    writeln!(
+      html,
+      "              <button id=\"{tab_dom_id}\" class=\"code-tab\" type=\"button\" role=\"tab\" aria-selected=\"{selected}\" tabindex=\"{tabindex}\" data-code-tab=\"{tab_idx}\" data-os-targets=\"{targets}\" data-os-sync=\"{primary_os}\">{tab_label}</button>",
+      targets = escape_html(tab.os_targets),
+      tab_label = escape_html(tab.label),
+    )?;
+  }
+  writeln!(html, "            </div>")?;
+  for (tab_idx, tab) in tabs.iter().enumerate() {
+    let tab_dom_id = format!("code-tab-{id_prefix}-{}", tab.id);
+    let hidden_attr = if tab_idx == 0 { "" } else { " hidden=\"until-found\"" };
+    let expanded_code = expand_version(tab.raw_code, version);
+    let expanded_copy = tab.copy_text.map(|text| expand_version(text, version));
+    writeln!(
+      html,
+      "            <div class=\"code-tab-panel\" role=\"tabpanel\" aria-labelledby=\"{tab_dom_id}\" data-code-panel=\"{tab_idx}\" data-panel-copy=\"{}\"{hidden_attr}>",
+      escape_html(expanded_copy.as_deref().unwrap_or(""))
+    )?;
+    writeln!(
+      html,
+      "              <pre><code>{}</code></pre>",
+      highlight_code(&expanded_code, tab.lang)
+    )?;
+    writeln!(html, "            </div>")?;
+  }
+  writeln!(html, "          </div>")?;
+  Ok(())
 }
 
 fn render_smoke_counts(html: &mut String, counts: &str) -> Result<(), std::fmt::Error> {
@@ -367,6 +550,8 @@ pub fn render_page(
   )?;
 
   // Top utility bar
+  let ai_workflow_path = copy.locale.ai_workflow_path();
+  let ai_workflow_label = copy.locale.ai_workflow_nav_label();
   let docs_root = DocSlug::Quickstart.path(copy.locale);
   let changelog_path = DocSlug::Changelog.path(copy.locale);
   let docs_label = match copy.locale {
@@ -391,6 +576,7 @@ pub fn render_page(
   writeln!(html, "      </a>")?;
   writeln!(html, "      <nav class=\"topnav\" aria-label=\"Primary\">")?;
   writeln!(html, "        <a href=\"#workflows\">{}</a>", escape_html(copy.nav_workflows))?;
+  writeln!(html, "        <a href=\"{ai_workflow_path}\">{}</a>", escape_html(ai_workflow_label))?;
   writeln!(html, "        <a href=\"#compatibility\">{}</a>", escape_html(copy.nav_compatibility))?;
   writeln!(html, "        <a href=\"#compare\">{}</a>", escape_html(copy.nav_compare))?;
   writeln!(html, "        <a href=\"#faq\">{}</a>", escape_html(copy.nav_faq))?;
@@ -444,8 +630,8 @@ pub fn render_page(
   )?;
   writeln!(
     html,
-    "                <a class=\"btn-secondary\" href=\"{REPO_URL}\" rel=\"noopener\">{}</a>",
-    escape_html(copy.github_cta)
+    "                <a class=\"btn-secondary\" href=\"{ai_workflow_path}\">{} <span aria-hidden=\"true\">→</span></a>",
+    escape_html(copy.hero_ai_cta)
   )?;
   writeln!(
     html,
@@ -637,32 +823,25 @@ pub fn render_page(
   writeln!(html, "        </div>")?;
   writeln!(html, "        <div class=\"workflow-stack\">")?;
 
-  // Workflow 1: Native Rust & Bundled Stack
-  writeln!(html, "          <article class=\"workflow-row\">")?;
-  render_workflow_story(&mut html, &copy.wf_native)?;
+  // Workflow 1: Headless AI CLI + SKILL.md + Production-Isolated MCP (preserves #agents anchor)
+  writeln!(html, "          <article id=\"agents\" class=\"workflow-row workflow-row-featured\">")?;
+  render_agents_workflow_story(&mut html, copy)?;
   writeln!(html, "            <div class=\"workflow-proof\">")?;
-  writeln!(html, "              <div class=\"spec-panel\">")?;
-  writeln!(html, "                <div class=\"spec-panel-bar\">")?;
+  writeln!(html, "              <div class=\"code-panel\">")?;
+  writeln!(html, "                <div class=\"code-panel-bar\">")?;
   writeln!(
     html,
     "                  <span class=\"panel-bar-title\"><span class=\"win-dots\" aria-hidden=\"true\"><i></i><i></i><i></i></span><span>{}</span></span>",
-    escape_html(copy.wf_native_panel_bar)
+    escape_html(copy.agents_terminal_bar)
   )?;
-  writeln!(html, "                  <span class=\"env-pill-ok\">TAURI 2 + RUST</span>")?;
+  writeln!(html, "                  <span class=\"env-pill-prod\">PROD HIDDEN</span>")?;
   writeln!(html, "                </div>")?;
-  writeln!(html, "                <dl class=\"spec-sheet\">")?;
-  for item in copy.wf_native_specs {
-    writeln!(html, "                  <div class=\"spec-row\">")?;
-    writeln!(
-      html,
-      "                    <dt><span class=\"spec-term\">{}</span><span class=\"spec-tag\">{}</span></dt>",
-      escape_html(item.term),
-      escape_html(item.tag)
-    )?;
-    writeln!(html, "                    <dd>{}</dd>", escape_html(item.detail))?;
-    writeln!(html, "                  </div>")?;
-  }
-  writeln!(html, "                </dl>")?;
+  writeln!(
+    html,
+    "                <pre><code>{}</code></pre>",
+    render_agents_cli(copy.agents_cli_comment)
+  )?;
+  render_mcp_switcher(&mut html, copy, "mcp-switcher")?;
   writeln!(html, "              </div>")?;
   writeln!(html, "            </div>")?;
   writeln!(html, "          </article>")?;
@@ -693,8 +872,38 @@ pub fn render_page(
   writeln!(html, "            </div>")?;
   writeln!(html, "          </article>")?;
 
-  // Workflow 3: Schema Diff & Deterministic Codegen
+  // Workflow 3: Native Rust & Bundled Stack
   writeln!(html, "          <article class=\"workflow-row\">")?;
+  render_workflow_story(&mut html, &copy.wf_native)?;
+  writeln!(html, "            <div class=\"workflow-proof\">")?;
+  writeln!(html, "              <div class=\"spec-panel\">")?;
+  writeln!(html, "                <div class=\"spec-panel-bar\">")?;
+  writeln!(
+    html,
+    "                  <span class=\"panel-bar-title\"><span class=\"win-dots\" aria-hidden=\"true\"><i></i><i></i><i></i></span><span>{}</span></span>",
+    escape_html(copy.wf_native_panel_bar)
+  )?;
+  writeln!(html, "                  <span class=\"env-pill-ok\">TAURI 2 + RUST</span>")?;
+  writeln!(html, "                </div>")?;
+  writeln!(html, "                <dl class=\"spec-sheet\">")?;
+  for item in copy.wf_native_specs {
+    writeln!(html, "                  <div class=\"spec-row\">")?;
+    writeln!(
+      html,
+      "                    <dt><span class=\"spec-term\">{}</span><span class=\"spec-tag\">{}</span></dt>",
+      escape_html(item.term),
+      escape_html(item.tag)
+    )?;
+    writeln!(html, "                    <dd>{}</dd>", escape_html(item.detail))?;
+    writeln!(html, "                  </div>")?;
+  }
+  writeln!(html, "                </dl>")?;
+  writeln!(html, "              </div>")?;
+  writeln!(html, "            </div>")?;
+  writeln!(html, "          </article>")?;
+
+  // Workflow 4: DuckDB Profiling, Schema Diff & Deterministic Codegen
+  writeln!(html, "          <article class=\"workflow-row workflow-row-reverse\">")?;
   render_workflow_story(&mut html, &copy.wf_schema)?;
   writeln!(html, "            <div class=\"workflow-proof\">")?;
   writeln!(html, "              <div class=\"code-panel\">")?;
@@ -712,29 +921,6 @@ pub fn render_page(
     "                <div class=\"code-note\">{}</div>",
     escape_html(copy.schema_panel_note)
   )?;
-  writeln!(html, "              </div>")?;
-  writeln!(html, "            </div>")?;
-  writeln!(html, "          </article>")?;
-
-  // Workflow 4: Production-Isolated CLI & MCP (preserves #agents anchor)
-  writeln!(html, "          <article id=\"agents\" class=\"workflow-row workflow-row-reverse\">")?;
-  render_workflow_story(&mut html, &copy.wf_agents)?;
-  writeln!(html, "            <div class=\"workflow-proof\">")?;
-  writeln!(html, "              <div class=\"code-panel\">")?;
-  writeln!(html, "                <div class=\"code-panel-bar\">")?;
-  writeln!(
-    html,
-    "                  <span class=\"panel-bar-title\"><span class=\"win-dots\" aria-hidden=\"true\"><i></i><i></i><i></i></span><span>{}</span></span>",
-    escape_html(copy.agents_terminal_bar)
-  )?;
-  writeln!(html, "                  <span class=\"env-pill-prod\">PROD HIDDEN</span>")?;
-  writeln!(html, "                </div>")?;
-  writeln!(
-    html,
-    "                <pre><code>{}</code></pre>",
-    render_agents_cli(copy.agents_cli_comment)
-  )?;
-  render_mcp_switcher(&mut html, copy, "mcp-switcher")?;
   writeln!(html, "              </div>")?;
   writeln!(html, "            </div>")?;
   writeln!(html, "          </article>")?;
@@ -1097,6 +1283,13 @@ fn render_footer(
   writeln!(html, "    <div class=\"shell footer-inner\">")?;
   writeln!(html, "      <span>{}</span>", escape_html(copy.footer_summary))?;
   writeln!(html, "      <div class=\"footer-links\">")?;
+  writeln!(
+    html,
+    "        <a href=\"{}\">{}</a>",
+    copy.locale.ai_workflow_path(),
+    escape_html(copy.locale.ai_workflow_nav_label())
+  )?;
+  writeln!(html, "        <a href=\"/SKILL.md\">SKILL.md</a>")?;
   for slug in ALL_DOC_SLUGS {
     writeln!(
       html,
@@ -1778,7 +1971,16 @@ pub fn render_doc_page(
   writeln!(html, "        <span class=\"version-pill\">v{}</span>", escape_html(version))?;
   writeln!(html, "      </a>")?;
   writeln!(html, "      <nav class=\"topnav\" aria-label=\"Primary\">")?;
+  writeln!(
+    html,
+    "        <a href=\"{}\">{}</a>",
+    page.locale.ai_workflow_path(),
+    escape_html(page.locale.ai_workflow_nav_label())
+  )?;
   for slug in ALL_DOC_SLUGS {
+    if *slug == DocSlug::Privacy {
+      continue;
+    }
     let current = if *slug == page.slug { " aria-current=\"page\"" } else { "" };
     writeln!(
       html,
@@ -1961,68 +2163,8 @@ pub fn render_doc_page(
           writeln!(html, "          </div>")?;
         }
         DocBlock::TabbedCode { label, tabs } => {
-          let has_any_copy = tabs.iter().any(|tab| tab.copy_text.is_some());
-          let default_copy =
-            tabs.first().and_then(|tab| tab.copy_text).map(|text| expand_version(text, version));
-          let tablist_aria = match page.locale {
-            Locale::En => format!("{label} — operating system"),
-            Locale::Zh => format!("{label} — 操作系统切换"),
-          };
-          writeln!(html, "          <div class=\"code-panel docs-code-panel\" data-code-tabs>")?;
-          writeln!(html, "            <div class=\"code-panel-bar\">")?;
-          writeln!(
-            html,
-            "              <span class=\"panel-bar-title\"><span class=\"win-dots\" aria-hidden=\"true\"><i></i><i></i><i></i></span><span>{}</span></span>",
-            escape_html(label)
-          )?;
-          if has_any_copy {
-            let hidden_btn = if default_copy.is_some() { "" } else { " hidden" };
-            writeln!(
-              html,
-              "              <button class=\"copy-btn\" type=\"button\" data-code-copy-btn data-copy-text=\"{}\" data-default-label=\"{}\" data-copied-label=\"{}\"{hidden_btn}>{}</button>",
-              escape_html(default_copy.as_deref().unwrap_or("")),
-              escape_html(copy.copy_label),
-              escape_html(copy.copied_label),
-              escape_html(copy.copy_label)
-            )?;
-          }
-          writeln!(html, "            </div>")?;
-          writeln!(
-            html,
-            "            <div class=\"code-tab-bar\" role=\"tablist\" aria-label=\"{}\">",
-            escape_html(&tablist_aria)
-          )?;
-          for (tab_idx, tab) in tabs.iter().enumerate() {
-            let tab_dom_id = format!("code-tab-{}-{sec_idx}-{blk_idx}-{}", section.id, tab.id);
-            let selected = if tab_idx == 0 { "true" } else { "false" };
-            let tabindex = if tab_idx == 0 { "0" } else { "-1" };
-            let primary_os = tab.os_targets.split_whitespace().next().unwrap_or("macos");
-            writeln!(
-              html,
-              "              <button id=\"{tab_dom_id}\" class=\"code-tab\" type=\"button\" role=\"tab\" aria-selected=\"{selected}\" tabindex=\"{tabindex}\" data-code-tab=\"{tab_idx}\" data-os-targets=\"{targets}\" data-os-sync=\"{primary_os}\">{tab_label}</button>",
-              targets = escape_html(tab.os_targets),
-              tab_label = escape_html(tab.label),
-            )?;
-          }
-          writeln!(html, "            </div>")?;
-          for (tab_idx, tab) in tabs.iter().enumerate() {
-            let tab_dom_id = format!("code-tab-{}-{sec_idx}-{blk_idx}-{}", section.id, tab.id);
-            let hidden_attr = if tab_idx == 0 { "" } else { " hidden=\"until-found\"" };
-            let expanded_code = expand_version(tab.raw_code, version);
-            let expanded_copy = tab.copy_text.map(|text| expand_version(text, version));
-            writeln!(
-              html,
-              "            <div class=\"code-tab-panel\" role=\"tabpanel\" aria-labelledby=\"{tab_dom_id}\" data-code-panel=\"{tab_idx}\" data-panel-copy=\"{}\"{hidden_attr}>",
-              escape_html(expanded_copy.as_deref().unwrap_or(""))
-            )?;
-            writeln!(
-              html,
-              "              <pre><code>{}</code></pre>",
-              highlight_code(&expanded_code, tab.lang)
-            )?;
-            writeln!(html, "            </div>")?;
-          }
-          writeln!(html, "          </div>")?;
+          let prefix = format!("{}-{sec_idx}-{blk_idx}", section.id);
+          render_tabbed_code_panel(&mut html, copy, page.locale, &prefix, label, tabs, version)?;
         }
         DocBlock::Table { caption, headers, rows } => {
           let cap_id = format!("tbl-{}-{sec_idx}-{blk_idx}", section.id);
@@ -2254,6 +2396,568 @@ pub fn render_doc_page(
   Ok(html)
 }
 
+fn render_ai_workflow_structured_data(
+  page: &AiWorkflowCopy,
+  version: &str,
+  released_at: &str,
+  canonical_url: &str,
+  og_image_url: &str,
+) -> Result<String, std::fmt::Error> {
+  let home_url = format!("{SITE_ORIGIN}{}", page.locale.canonical_path());
+  let mut json = String::with_capacity(4096);
+  write!(json, "{{\"@context\":\"https://schema.org\",\"@graph\":[")?;
+  render_organization_node(&mut json)?;
+  write!(
+    json,
+    ",{{\"@type\":\"WebSite\",\"@id\":\"{SITE_ORIGIN}/#website\",\"name\":\"DataOmni\",\"alternateName\":\"DataOmni Database Client\",\"url\":\"{SITE_ORIGIN}/\",\"publisher\":{{\"@id\":\"{SITE_ORIGIN}/#organization\"}},\"inLanguage\":[\"en\",\"zh-CN\"]}},"
+  )?;
+  write!(
+    json,
+    "{{\"@type\":\"SoftwareApplication\",\"@id\":\"{SITE_ORIGIN}/#software\",\"name\":\"DataOmni\",\"softwareVersion\":\"{}\",\"applicationCategory\":\"DeveloperApplication\",\"operatingSystem\":\"macOS 12+, Windows 10/11, Linux (x86_64)\",\"license\":\"https://opensource.org/licenses/MIT\",\"isAccessibleForFree\":true,\"url\":\"{SITE_ORIGIN}/\",\"author\":{{\"@id\":\"{SITE_ORIGIN}/#organization\"}},\"offers\":{{\"@type\":\"Offer\",\"price\":\"0\",\"priceCurrency\":\"USD\"}}}},",
+    escape_json_str(version),
+  )?;
+  write!(
+    json,
+    "{{\"@type\":\"BreadcrumbList\",\"itemListElement\":[{{\"@type\":\"ListItem\",\"position\":1,\"name\":\"{}\",\"item\":\"{}\"}},{{\"@type\":\"ListItem\",\"position\":2,\"name\":\"{}\",\"item\":\"{}\"}}]}},",
+    escape_json_str(page.breadcrumb_home),
+    escape_json_str(&home_url),
+    escape_json_str(page.breadcrumb_current),
+    escape_json_str(canonical_url),
+  )?;
+  write!(
+    json,
+    "{{\"@type\":\"WebPage\",\"name\":\"{}\",\"description\":\"{}\",\"url\":\"{}\",\"inLanguage\":\"{}\",\"image\":\"{}\",\"datePublished\":\"2026-12-27\",\"dateModified\":\"{}\",\"isPartOf\":{{\"@id\":\"{SITE_ORIGIN}/#website\"}},\"about\":{{\"@id\":\"{SITE_ORIGIN}/#software\"}}}},",
+    escape_json_str(page.meta_title),
+    escape_json_str(page.meta_description),
+    escape_json_str(canonical_url),
+    escape_json_str(page.locale.html_lang()),
+    escape_json_str(og_image_url),
+    escape_json_str(released_at),
+  )?;
+  write!(
+    json,
+    "{{\"@type\":\"HowTo\",\"name\":\"{}\",\"description\":\"{}\",\"inLanguage\":\"{}\",\"step\":[",
+    escape_json_str(page.loop_heading),
+    escape_json_str(page.loop_intro),
+    escape_json_str(page.locale.html_lang()),
+  )?;
+  for (idx, step) in page.loop_steps.iter().enumerate() {
+    if idx > 0 {
+      json.push(',');
+    }
+    write!(
+      json,
+      "{{\"@type\":\"HowToStep\",\"position\":{},\"name\":\"{}\",\"text\":\"{}\"}}",
+      idx + 1,
+      escape_json_str(step.title),
+      escape_json_str(step.detail),
+    )?;
+  }
+  write!(json, "]}}]}}")?;
+  Ok(json)
+}
+
+pub fn render_ai_workflow_page(
+  locale: Locale,
+  version: &str,
+  released_at: &str,
+) -> Result<String, std::fmt::Error> {
+  let copy = match locale {
+    Locale::En => &EN_COPY,
+    Locale::Zh => &ZH_COPY,
+  };
+  let page = ai_workflow_copy(locale);
+  let alt_locale = alternate_locale(locale);
+  let en_path = Locale::En.ai_workflow_path();
+  let zh_path = Locale::Zh.ai_workflow_path();
+  let canonical_path = locale.ai_workflow_path();
+  let alternate_path = alt_locale.ai_workflow_path();
+  let canonical_url = format!("{SITE_ORIGIN}{canonical_path}");
+  let og_image_url = format!("{SITE_ORIGIN}{}", locale.og_image_path());
+  let structured_data =
+    render_ai_workflow_structured_data(page, version, released_at, &canonical_url, &og_image_url)?;
+
+  let home_path = locale.canonical_path();
+  let docs_root = DocSlug::Quickstart.path(locale);
+  let cli_path = DocSlug::Cli.path(locale);
+  let mcp_path = DocSlug::Mcp.path(locale);
+  let changelog_path = DocSlug::Changelog.path(locale);
+  let install_href = format!("{home_path}#install");
+  let docs_label = match locale {
+    Locale::En => "Docs",
+    Locale::Zh => "使用文档",
+  };
+  let docs_short_label = match locale {
+    Locale::En => "Docs",
+    Locale::Zh => "文档",
+  };
+
+  let mut html = String::with_capacity(48_000);
+  writeln!(html, "<!DOCTYPE html>")?;
+  writeln!(html, "<html lang=\"{}\">", locale.html_lang())?;
+  writeln!(html, "<head>")?;
+  writeln!(html, "  <meta charset=\"utf-8\">")?;
+  writeln!(html, "  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")?;
+  writeln!(html, "  <title>{}</title>", escape_html(page.meta_title))?;
+  writeln!(
+    html,
+    "  <meta name=\"description\" content=\"{}\">",
+    escape_html(page.meta_description)
+  )?;
+  writeln!(html, "  <meta name=\"robots\" content=\"{ROBOTS_INDEX_DIRECTIVE}\">")?;
+  writeln!(html, "  <link rel=\"canonical\" href=\"{}\">", escape_html(&canonical_url))?;
+  writeln!(html, "  <link rel=\"alternate\" hreflang=\"en\" href=\"{SITE_ORIGIN}{en_path}\">")?;
+  writeln!(html, "  <link rel=\"alternate\" hreflang=\"zh-CN\" href=\"{SITE_ORIGIN}{zh_path}\">")?;
+  writeln!(
+    html,
+    "  <link rel=\"alternate\" hreflang=\"x-default\" href=\"{SITE_ORIGIN}{en_path}\">"
+  )?;
+  writeln!(
+    html,
+    "  <link rel=\"alternate\" type=\"text/plain\" href=\"/llms.txt\" title=\"DataOmni LLM Documentation\">"
+  )?;
+  writeln!(
+    html,
+    "  <link rel=\"alternate\" type=\"text/markdown\" href=\"/SKILL.md\" title=\"DataOmni CLI Agent Skill (SKILL.md)\">"
+  )?;
+  writeln!(html, "  <meta property=\"og:type\" content=\"website\">")?;
+  writeln!(html, "  <meta property=\"og:site_name\" content=\"DataOmni\">")?;
+  writeln!(html, "  <meta property=\"og:locale\" content=\"{}\">", locale.og_locale())?;
+  writeln!(
+    html,
+    "  <meta property=\"og:locale:alternate\" content=\"{}\">",
+    locale.og_alternate_locale()
+  )?;
+  writeln!(html, "  <meta property=\"og:title\" content=\"{}\">", escape_html(page.meta_title))?;
+  writeln!(
+    html,
+    "  <meta property=\"og:description\" content=\"{}\">",
+    escape_html(page.meta_description)
+  )?;
+  writeln!(html, "  <meta property=\"og:url\" content=\"{}\">", escape_html(&canonical_url))?;
+  writeln!(html, "  <meta property=\"og:image\" content=\"{}\">", escape_html(&og_image_url))?;
+  writeln!(html, "  <meta property=\"og:image:type\" content=\"image/png\">")?;
+  writeln!(html, "  <meta property=\"og:image:width\" content=\"1200\">")?;
+  writeln!(html, "  <meta property=\"og:image:height\" content=\"630\">")?;
+  writeln!(
+    html,
+    "  <meta property=\"og:image:alt\" content=\"{}\">",
+    escape_html(copy.og_image_alt)
+  )?;
+  writeln!(html, "  <meta name=\"twitter:card\" content=\"summary_large_image\">")?;
+  writeln!(html, "  <meta name=\"twitter:title\" content=\"{}\">", escape_html(page.meta_title))?;
+  writeln!(
+    html,
+    "  <meta name=\"twitter:description\" content=\"{}\">",
+    escape_html(page.meta_description)
+  )?;
+  writeln!(html, "  <meta name=\"twitter:image\" content=\"{}\">", escape_html(&og_image_url))?;
+  writeln!(
+    html,
+    "  <meta name=\"twitter:image:alt\" content=\"{}\">",
+    escape_html(copy.og_image_alt)
+  )?;
+  writeln!(html, "  <link rel=\"icon\" href=\"/favicon.ico\" sizes=\"any\">")?;
+  writeln!(
+    html,
+    "  <link rel=\"icon\" type=\"image/png\" sizes=\"96x96\" href=\"/assets/favicon-96.png\">"
+  )?;
+  writeln!(
+    html,
+    "  <link rel=\"icon\" type=\"image/png\" sizes=\"32x32\" href=\"/assets/favicon-32.png\">"
+  )?;
+  writeln!(
+    html,
+    "  <link rel=\"apple-touch-icon\" sizes=\"256x256\" href=\"/assets/icon-256.png\">"
+  )?;
+  writeln!(html, "  <script type=\"application/ld+json\">{structured_data}</script>")?;
+  writeln!(html, "  <script>")?;
+  writeln!(
+    html,
+    "    try {{ const s = localStorage.getItem('dataomni-site-theme'); const d = s ? s === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches; if (d) document.documentElement.setAttribute('data-theme', 'dark'); }} catch {{}}"
+  )?;
+  writeln!(html, "  </script>")?;
+  writeln!(html, "  <link rel=\"stylesheet\" href=\"/assets/style.css\">")?;
+  writeln!(html, "</head>")?;
+  writeln!(html, "<body>")?;
+  writeln!(
+    html,
+    "  <a class=\"skip-link\" href=\"#main\">{}</a>",
+    escape_html(copy.skip_to_content)
+  )?;
+
+  // Sticky Topbar
+  writeln!(html, "  <header class=\"topbar\">")?;
+  writeln!(html, "    <div class=\"shell topbar-inner\">")?;
+  writeln!(html, "      <a class=\"brand\" href=\"{home_path}\">")?;
+  writeln!(
+    html,
+    "        <img class=\"brand-icon\" src=\"/assets/icon-256.png\" alt=\"DataOmni icon\" width=\"28\" height=\"28\">"
+  )?;
+  writeln!(html, "        <span>DataOmni</span>")?;
+  writeln!(html, "        <span class=\"version-pill\">v{}</span>", escape_html(version))?;
+  writeln!(html, "      </a>")?;
+  writeln!(html, "      <nav class=\"topnav\" aria-label=\"Primary\">")?;
+  writeln!(
+    html,
+    "        <a href=\"{home_path}#workflows\">{}</a>",
+    escape_html(copy.nav_workflows)
+  )?;
+  writeln!(
+    html,
+    "        <a href=\"{canonical_path}\" aria-current=\"page\">{}</a>",
+    escape_html(locale.ai_workflow_nav_label())
+  )?;
+  writeln!(
+    html,
+    "        <a href=\"{home_path}#compatibility\">{}</a>",
+    escape_html(copy.nav_compatibility)
+  )?;
+  writeln!(html, "        <a href=\"{home_path}#compare\">{}</a>", escape_html(copy.nav_compare))?;
+  writeln!(html, "        <a href=\"{home_path}#faq\">{}</a>", escape_html(copy.nav_faq))?;
+  writeln!(html, "        <a href=\"{docs_root}\">{}</a>", escape_html(docs_label))?;
+  writeln!(
+    html,
+    "        <a href=\"{changelog_path}\">{}</a>",
+    escape_html(DocSlug::Changelog.nav_label(locale))
+  )?;
+  writeln!(html, "        <a href=\"{install_href}\">{}</a>", escape_html(copy.nav_install))?;
+  writeln!(html, "      </nav>")?;
+  writeln!(html, "      <div class=\"topbar-actions\">")?;
+  writeln!(
+    html,
+    "        <a class=\"control-btn mobile-docs-btn\" href=\"{docs_root}\">{}</a>",
+    escape_html(docs_short_label)
+  )?;
+  writeln!(
+    html,
+    "        <a class=\"control-btn\" href=\"{alternate_path}\">{}</a>",
+    escape_html(locale.alternate_label())
+  )?;
+  writeln!(
+    html,
+    "        <button id=\"theme-toggle\" class=\"control-btn\" type=\"button\" aria-pressed=\"false\" data-label-light=\"{}\" data-label-dark=\"{}\">{}</button>",
+    escape_html(copy.theme_light),
+    escape_html(copy.theme_dark),
+    escape_html(copy.theme_dark)
+  )?;
+  writeln!(
+    html,
+    "        <a class=\"control-btn\" href=\"{REPO_URL}\" rel=\"noopener\">GitHub</a>"
+  )?;
+  writeln!(html, "      </div>")?;
+  writeln!(html, "    </div>")?;
+  writeln!(html, "  </header>")?;
+
+  writeln!(html, "  <main id=\"main\">")?;
+
+  // Landing Hero
+  writeln!(html, "    <section class=\"ai-hero\">")?;
+  writeln!(html, "      <div class=\"shell\">")?;
+  writeln!(html, "        <nav class=\"docs-breadcrumb\" aria-label=\"Breadcrumb\">")?;
+  writeln!(
+    html,
+    "          <a href=\"{home_path}\">{}</a><span aria-hidden=\"true\">/</span>",
+    escape_html(page.breadcrumb_home)
+  )?;
+  writeln!(
+    html,
+    "          <span aria-current=\"page\">{}</span>",
+    escape_html(page.breadcrumb_current)
+  )?;
+  writeln!(html, "        </nav>")?;
+  writeln!(html, "        <p class=\"ai-eyebrow\">{}</p>", escape_html(page.eyebrow))?;
+  writeln!(html, "        <h1 class=\"ai-hero-title\">{}</h1>", escape_html(page.hero_title))?;
+  writeln!(html, "        <p class=\"ai-hero-lead\">{}</p>", escape_html(page.hero_lead))?;
+  writeln!(html, "        <div class=\"ai-hero-actions\">")?;
+  writeln!(
+    html,
+    "          <a class=\"btn-primary\" href=\"{install_href}\">{} v{}</a>",
+    escape_html(page.primary_cta_prefix),
+    escape_html(version)
+  )?;
+  writeln!(
+    html,
+    "          <a class=\"btn-secondary\" href=\"/SKILL.md\">{}</a>",
+    escape_html(page.skill_cta)
+  )?;
+  writeln!(
+    html,
+    "          <a class=\"workflow-action-link\" href=\"{cli_path}\">{}</a>",
+    escape_html(page.cli_docs_cta)
+  )?;
+  writeln!(
+    html,
+    "          <a class=\"workflow-action-link\" href=\"{mcp_path}\">{}</a>",
+    escape_html(page.mcp_docs_cta)
+  )?;
+  writeln!(html, "        </div>")?;
+
+  // Section 1: 3-Step Closed Loop right inside first fold
+  writeln!(html, "        <div id=\"loop\" class=\"ai-loop-block\">")?;
+  writeln!(html, "          <div class=\"section-header\">")?;
+  writeln!(html, "            <h2>{}</h2>", escape_html(page.loop_heading))?;
+  writeln!(html, "            <p>{}</p>", escape_html(page.loop_intro))?;
+  writeln!(html, "          </div>")?;
+  writeln!(html, "          <ol class=\"ai-steps-grid\" role=\"list\">")?;
+  for step in page.loop_steps {
+    render_ai_step_card(&mut html, step)?;
+  }
+  writeln!(html, "          </ol>")?;
+  writeln!(html, "        </div>")?;
+  writeln!(html, "      </div>")?;
+  writeln!(html, "    </section>")?;
+
+  // Section 2: Live Headless Session Walkthrough
+  writeln!(html, "    <section id=\"walkthrough\" class=\"section\">")?;
+  writeln!(html, "      <div class=\"shell\">")?;
+  writeln!(html, "        <div class=\"section-header\">")?;
+  writeln!(html, "          <h2>{}</h2>", escape_html(page.walkthrough_heading))?;
+  writeln!(html, "          <p>{}</p>", escape_html(page.walkthrough_intro))?;
+  writeln!(html, "        </div>")?;
+  writeln!(html, "        <div class=\"workflow-row\">")?;
+  writeln!(html, "          <div class=\"workflow-story\">")?;
+  writeln!(html, "            <ol class=\"ai-checkpoints\" role=\"list\">")?;
+  for item in page.walkthrough_checkpoints {
+    writeln!(html, "              <li class=\"ai-checkpoint-item\">")?;
+    writeln!(html, "                <h3>{}</h3>", escape_html(item.title))?;
+    writeln!(html, "                <p>{}</p>", escape_html(item.detail))?;
+    writeln!(html, "              </li>")?;
+  }
+  writeln!(html, "            </ol>")?;
+  writeln!(html, "          </div>")?;
+  writeln!(html, "          <div class=\"workflow-proof\">")?;
+  writeln!(html, "            <div class=\"code-panel\">")?;
+  writeln!(html, "              <div class=\"code-panel-bar\">")?;
+  writeln!(
+    html,
+    "                <span class=\"panel-bar-title\"><span class=\"win-dots\" aria-hidden=\"true\"><i></i><i></i><i></i></span><span>{}</span></span>",
+    escape_html(page.walkthrough_terminal_bar)
+  )?;
+  writeln!(html, "                <span class=\"env-pill-prod\">PROD HIDDEN</span>")?;
+  writeln!(html, "              </div>")?;
+  writeln!(
+    html,
+    "              <pre><code>{}</code></pre>",
+    render_ai_walkthrough_terminal(locale)
+  )?;
+  writeln!(
+    html,
+    "              <div class=\"code-note\">{}</div>",
+    escape_html(page.walkthrough_terminal_note)
+  )?;
+  writeln!(html, "            </div>")?;
+  writeln!(html, "          </div>")?;
+  writeln!(html, "        </div>")?;
+  writeln!(html, "      </div>")?;
+  writeln!(html, "    </section>")?;
+
+  // Section 3: Choose Your Mode (SKILL.md + CLI vs stdio MCP)
+  writeln!(html, "    <section id=\"setup\" class=\"section\">")?;
+  writeln!(html, "      <div class=\"shell\">")?;
+  writeln!(html, "        <div class=\"section-header\">")?;
+  writeln!(html, "          <h2>{}</h2>", escape_html(page.setup_heading))?;
+  writeln!(html, "          <p>{}</p>", escape_html(page.setup_intro))?;
+  writeln!(html, "        </div>")?;
+  writeln!(html, "        <div class=\"ai-paths-grid\">")?;
+
+  // Path 1: SKILL.md + Headless CLI
+  writeln!(html, "          <article class=\"ai-path-card ai-path-card-cli\">")?;
+  writeln!(html, "            <div class=\"ai-path-head\">")?;
+  writeln!(
+    html,
+    "              <span class=\"ai-path-badge\">{}</span>",
+    escape_html(page.cli_path_badge)
+  )?;
+  writeln!(html, "              <h3>{}</h3>", escape_html(page.cli_path_title))?;
+  writeln!(
+    html,
+    "              <p class=\"ai-path-summary\">{}</p>",
+    escape_html(page.cli_path_summary)
+  )?;
+  writeln!(html, "            </div>")?;
+  writeln!(html, "            <ul class=\"ai-path-bullets\">")?;
+  for bullet in page.cli_path_bullets {
+    writeln!(html, "              <li>{}</li>", escape_html(bullet))?;
+  }
+  writeln!(html, "            </ul>")?;
+  render_tabbed_code_panel(
+    &mut html,
+    copy,
+    locale,
+    "ai-skill-install",
+    page.cli_install_label,
+    page.cli_install_tabs,
+    version,
+  )?;
+  writeln!(html, "            <footer class=\"ai-path-footer\">")?;
+  writeln!(
+    html,
+    "              <a class=\"workflow-action-link\" href=\"/SKILL.md\">{}</a>",
+    escape_html(page.cli_path_skill_link)
+  )?;
+  writeln!(
+    html,
+    "              <a class=\"workflow-action-link\" href=\"{cli_path}\">{}</a>",
+    escape_html(page.cli_path_docs_link)
+  )?;
+  writeln!(html, "            </footer>")?;
+  writeln!(html, "          </article>")?;
+
+  // Path 2: Persistent stdio MCP
+  writeln!(html, "          <article class=\"ai-path-card ai-path-card-mcp\">")?;
+  writeln!(html, "            <div class=\"ai-path-head\">")?;
+  writeln!(
+    html,
+    "              <span class=\"ai-path-badge ai-path-badge-mcp\">{}</span>",
+    escape_html(page.mcp_path_badge)
+  )?;
+  writeln!(html, "              <h3>{}</h3>", escape_html(page.mcp_path_title))?;
+  writeln!(
+    html,
+    "              <p class=\"ai-path-summary\">{}</p>",
+    escape_html(page.mcp_path_summary)
+  )?;
+  writeln!(html, "            </div>")?;
+  writeln!(html, "            <ul class=\"ai-path-bullets\">")?;
+  for bullet in page.mcp_path_bullets {
+    writeln!(html, "              <li>{}</li>", escape_html(bullet))?;
+  }
+  writeln!(html, "            </ul>")?;
+  writeln!(html, "            <div class=\"code-panel docs-code-panel\">")?;
+  writeln!(html, "              <div class=\"code-panel-bar\">")?;
+  writeln!(
+    html,
+    "                <span class=\"panel-bar-title\"><span class=\"win-dots\" aria-hidden=\"true\"><i></i><i></i><i></i></span><span>{}</span></span>",
+    escape_html(page.mcp_path_bar)
+  )?;
+  writeln!(html, "                <span class=\"env-pill-ok\">READ-ONLY STDIO</span>")?;
+  writeln!(html, "              </div>")?;
+  render_mcp_switcher(&mut html, copy, "mcp-switcher docs-mcp-switcher")?;
+  writeln!(html, "            </div>")?;
+  writeln!(html, "            <footer class=\"ai-path-footer\">")?;
+  writeln!(
+    html,
+    "              <a class=\"workflow-action-link\" href=\"{mcp_path}\">{}</a>",
+    escape_html(page.mcp_path_docs_link)
+  )?;
+  writeln!(html, "            </footer>")?;
+  writeln!(html, "          </article>")?;
+
+  writeln!(html, "        </div>")?;
+  writeln!(html, "      </div>")?;
+  writeln!(html, "    </section>")?;
+
+  // Section 4: Security Architecture Comparison
+  writeln!(html, "    <section id=\"safety\" class=\"section\">")?;
+  writeln!(html, "      <div class=\"shell\">")?;
+  writeln!(html, "        <div class=\"section-header\">")?;
+  writeln!(html, "          <h2>{}</h2>", escape_html(page.safety_heading))?;
+  writeln!(html, "          <p>{}</p>", escape_html(page.safety_intro))?;
+  writeln!(html, "        </div>")?;
+  writeln!(html, "        <div class=\"compare-wrap\">")?;
+  writeln!(html, "          <table class=\"compare-table\">")?;
+  writeln!(html, "            <thead>")?;
+  writeln!(html, "              <tr>")?;
+  writeln!(
+    html,
+    "                <th scope=\"col\">{}</th>",
+    escape_html(page.safety_col_dimension)
+  )?;
+  writeln!(
+    html,
+    "                <th scope=\"col\" class=\"compare-featured-head\"><span class=\"compare-head-badge\"><span class=\"compare-head-dot\" aria-hidden=\"true\"></span>{}</span></th>",
+    escape_html(page.safety_col_dataomni)
+  )?;
+  writeln!(
+    html,
+    "                <th scope=\"col\">{}</th>",
+    escape_html(page.safety_col_traditional)
+  )?;
+  writeln!(html, "              </tr>")?;
+  writeln!(html, "            </thead>")?;
+  writeln!(html, "            <tbody>")?;
+  for row in page.safety_rows {
+    writeln!(html, "              <tr>")?;
+    writeln!(
+      html,
+      "                <th scope=\"row\" class=\"compare-dim\">{}</th>",
+      escape_html(row.dimension)
+    )?;
+    writeln!(
+      html,
+      "                <td class=\"compare-featured-cell\"><div class=\"compare-cell-inner\"><span class=\"compare-check\" aria-hidden=\"true\">✓</span><span>{}</span></div></td>",
+      escape_html(row.dataomni)
+    )?;
+    writeln!(html, "                <td>{}</td>", escape_html(row.traditional))?;
+    writeln!(html, "              </tr>")?;
+  }
+  writeln!(html, "            </tbody>")?;
+  writeln!(html, "          </table>")?;
+  writeln!(html, "        </div>")?;
+  writeln!(
+    html,
+    "        <p class=\"compare-footnote\">{}</p>",
+    escape_html(page.safety_footnote)
+  )?;
+  writeln!(html, "      </div>")?;
+  writeln!(html, "    </section>")?;
+
+  // Section 5: Closing CTA Band
+  writeln!(html, "    <section class=\"section\">")?;
+  writeln!(html, "      <div class=\"shell\">")?;
+  writeln!(html, "        <div class=\"ai-cta-band\">")?;
+  writeln!(html, "          <div>")?;
+  writeln!(html, "            <h2>{}</h2>", escape_html(page.cta_heading))?;
+  writeln!(html, "            <p>{}</p>", escape_html(page.cta_body))?;
+  writeln!(html, "          </div>")?;
+  writeln!(html, "          <div class=\"ai-cta-actions\">")?;
+  writeln!(
+    html,
+    "            <a class=\"btn-primary\" href=\"{install_href}\">{} v{}</a>",
+    escape_html(page.primary_cta_prefix),
+    escape_html(version)
+  )?;
+  writeln!(
+    html,
+    "            <a class=\"btn-secondary\" href=\"/SKILL.md\">{}</a>",
+    escape_html(page.skill_cta)
+  )?;
+  writeln!(html, "          </div>")?;
+  writeln!(html, "        </div>")?;
+  writeln!(html, "      </div>")?;
+  writeln!(html, "    </section>")?;
+
+  writeln!(html, "  </main>")?;
+
+  render_footer(&mut html, copy, alternate_path)?;
+
+  writeln!(html, "  <script src=\"/assets/site.js\" defer></script>")?;
+  writeln!(html, "</body>")?;
+  writeln!(html, "</html>")?;
+  Ok(html)
+}
+
+fn render_ai_step_card(html: &mut String, step: &AiLoopStep) -> Result<(), std::fmt::Error> {
+  writeln!(html, "            <li class=\"ai-step-card\">")?;
+  writeln!(html, "              <div class=\"ai-step-top\">")?;
+  writeln!(
+    html,
+    "                <span class=\"ai-step-num\">{}</span>",
+    escape_html(step.number)
+  )?;
+  writeln!(
+    html,
+    "                <span class=\"ai-step-badge\">{}</span>",
+    escape_html(step.badge)
+  )?;
+  writeln!(html, "              </div>")?;
+  writeln!(html, "              <h3>{}</h3>", escape_html(step.title))?;
+  writeln!(html, "              <p>{}</p>", escape_html(step.detail))?;
+  writeln!(html, "            </li>")?;
+  Ok(())
+}
+
 pub fn render_not_found() -> &'static str {
   "<!DOCTYPE html>\n\
 <html lang=\"en\">\n\
@@ -2352,6 +3056,30 @@ pub fn render_sitemap_xml(released_at: &str) -> String {
     let _ = writeln!(xml, "  </url>");
   }
 
+  let ai_en_url = format!("{SITE_ORIGIN}{}", Locale::En.ai_workflow_path());
+  let ai_zh_url = format!("{SITE_ORIGIN}{}", Locale::Zh.ai_workflow_path());
+  for loc in [&ai_en_url, &ai_zh_url] {
+    let _ = writeln!(xml, "  <url>");
+    let _ = writeln!(xml, "    <loc>{}</loc>", escape_html(loc));
+    let _ = writeln!(xml, "    <lastmod>{}</lastmod>", escape_html(released_at));
+    let _ = writeln!(
+      xml,
+      "    <xhtml:link rel=\"alternate\" hreflang=\"en\" href=\"{}\"/>",
+      escape_html(&ai_en_url)
+    );
+    let _ = writeln!(
+      xml,
+      "    <xhtml:link rel=\"alternate\" hreflang=\"zh-CN\" href=\"{}\"/>",
+      escape_html(&ai_zh_url)
+    );
+    let _ = writeln!(
+      xml,
+      "    <xhtml:link rel=\"alternate\" hreflang=\"x-default\" href=\"{}\"/>",
+      escape_html(&ai_en_url)
+    );
+    let _ = writeln!(xml, "  </url>");
+  }
+
   for slug in ALL_DOC_SLUGS {
     let en_url = format!("{SITE_ORIGIN}{}", slug.path(Locale::En));
     let zh_url = format!("{SITE_ORIGIN}{}", slug.path(Locale::Zh));
@@ -2389,7 +3117,7 @@ pub fn render_llms_txt(version: &str, released_at: &str) -> Result<String, std::
   writeln!(md)?;
   writeln!(
     md,
-    "> Native Rust + Tauri 2 desktop database client for PostgreSQL, MySQL, SQLite, SQL Server, Oracle, DuckDB, ClickHouse, MongoDB, Redis, Neo4j, and Elasticsearch — with previewed SQL transactions, OS keychain credentials, schema diff, deterministic codegen, and a built-in read-only stdio MCP server (`dataomni mcp`)."
+    "> Native Rust + Tauri 2 desktop database client for PostgreSQL, MySQL, SQLite, SQL Server, Oracle, DuckDB, ClickHouse, MongoDB, Redis, Neo4j, and Elasticsearch — configure test DBs & SSH once, close the GUI, and query headlessly via read-only `dataomni` CLI + `SKILL.md` or stdio MCP (`dataomni mcp`) with `PROD` physically hidden."
   )?;
   writeln!(md)?;
   writeln!(md, "- Latest stable version: `v{version}` ({released_at})")?;
@@ -2403,6 +3131,13 @@ pub fn render_llms_txt(version: &str, released_at: &str) -> Result<String, std::
   writeln!(md)?;
   writeln!(md, "## Documentation")?;
   writeln!(md)?;
+  writeln!(
+    md,
+    "- [{}]({SITE_ORIGIN}{}): {}",
+    EN_AI_WORKFLOW.breadcrumb_current,
+    Locale::En.ai_workflow_path(),
+    EN_AI_WORKFLOW.meta_description
+  )?;
   for slug in ALL_DOC_SLUGS {
     let page = doc_page(*slug, Locale::En);
     writeln!(
@@ -2435,6 +3170,14 @@ pub fn render_llms_txt(version: &str, released_at: &str) -> Result<String, std::
   writeln!(md, "## Chinese Documentation (中文文档)")?;
   writeln!(md)?;
   writeln!(md, "- [中文首页]({SITE_ORIGIN}/zh/): {}", ZH_COPY.meta_description)?;
+  let zh_ai = ai_workflow_copy(Locale::Zh);
+  writeln!(
+    md,
+    "- [{}]({SITE_ORIGIN}{}): {}",
+    zh_ai.breadcrumb_current,
+    Locale::Zh.ai_workflow_path(),
+    zh_ai.meta_description
+  )?;
   for slug in ALL_DOC_SLUGS {
     let page = doc_page(*slug, Locale::Zh);
     writeln!(
@@ -2450,6 +3193,21 @@ pub fn render_llms_txt(version: &str, released_at: &str) -> Result<String, std::
 
 pub fn render_llms_full_txt(version: &str, released_at: &str) -> Result<String, std::fmt::Error> {
   let mut md = render_llms_txt(version, released_at)?;
+  writeln!(md)?;
+  writeln!(md, "---")?;
+  writeln!(md)?;
+  writeln!(
+    md,
+    "# {} (`{SITE_ORIGIN}{}`)",
+    EN_AI_WORKFLOW.breadcrumb_current,
+    Locale::En.ai_workflow_path()
+  )?;
+  writeln!(md)?;
+  writeln!(md, "{}", EN_AI_WORKFLOW.hero_lead)?;
+  writeln!(md)?;
+  for step in EN_AI_WORKFLOW.loop_steps {
+    writeln!(md, "{}. **{}** ({}) — {}", step.number, step.title, step.badge, step.detail)?;
+  }
   writeln!(md)?;
   writeln!(md, "---")?;
   writeln!(md)?;

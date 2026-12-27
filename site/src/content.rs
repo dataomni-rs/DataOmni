@@ -1,3 +1,5 @@
+use crate::docs::{CodeLang, CodeTab};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Locale {
   En,
@@ -23,6 +25,20 @@ impl Locale {
     match self {
       Self::En => "/zh/",
       Self::Zh => "/",
+    }
+  }
+
+  pub fn ai_workflow_path(self) -> &'static str {
+    match self {
+      Self::En => "/ai-workflow/",
+      Self::Zh => "/zh/ai-workflow/",
+    }
+  }
+
+  pub fn ai_workflow_nav_label(self) -> &'static str {
+    match self {
+      Self::En => "AI Workflow",
+      Self::Zh => "AI 查库",
     }
   }
 
@@ -115,6 +131,72 @@ pub struct WorkflowStory {
   pub bullets: &'static [&'static str],
 }
 
+pub struct AiLoopStep {
+  pub number: &'static str,
+  pub title: &'static str,
+  pub detail: &'static str,
+  pub badge: &'static str,
+}
+
+pub struct AiCheckpoint {
+  pub title: &'static str,
+  pub detail: &'static str,
+}
+
+pub struct AiCompareRow {
+  pub dimension: &'static str,
+  pub traditional: &'static str,
+  pub dataomni: &'static str,
+}
+
+pub struct AiWorkflowCopy {
+  pub locale: Locale,
+  pub meta_title: &'static str,
+  pub meta_description: &'static str,
+  pub breadcrumb_home: &'static str,
+  pub breadcrumb_current: &'static str,
+  pub eyebrow: &'static str,
+  pub hero_title: &'static str,
+  pub hero_lead: &'static str,
+  pub primary_cta_prefix: &'static str,
+  pub skill_cta: &'static str,
+  pub cli_docs_cta: &'static str,
+  pub mcp_docs_cta: &'static str,
+  pub loop_heading: &'static str,
+  pub loop_intro: &'static str,
+  pub loop_steps: &'static [AiLoopStep],
+  pub walkthrough_heading: &'static str,
+  pub walkthrough_intro: &'static str,
+  pub walkthrough_checkpoints: &'static [AiCheckpoint],
+  pub walkthrough_terminal_bar: &'static str,
+  pub walkthrough_terminal_note: &'static str,
+  pub setup_heading: &'static str,
+  pub setup_intro: &'static str,
+  pub cli_path_badge: &'static str,
+  pub cli_path_title: &'static str,
+  pub cli_path_summary: &'static str,
+  pub cli_path_bullets: &'static [&'static str],
+  pub cli_install_label: &'static str,
+  pub cli_install_tabs: &'static [CodeTab],
+  pub cli_path_skill_link: &'static str,
+  pub cli_path_docs_link: &'static str,
+  pub mcp_path_badge: &'static str,
+  pub mcp_path_title: &'static str,
+  pub mcp_path_summary: &'static str,
+  pub mcp_path_bullets: &'static [&'static str],
+  pub mcp_path_bar: &'static str,
+  pub mcp_path_docs_link: &'static str,
+  pub safety_heading: &'static str,
+  pub safety_intro: &'static str,
+  pub safety_col_dimension: &'static str,
+  pub safety_col_traditional: &'static str,
+  pub safety_col_dataomni: &'static str,
+  pub safety_rows: &'static [AiCompareRow],
+  pub safety_footnote: &'static str,
+  pub cta_heading: &'static str,
+  pub cta_body: &'static str,
+}
+
 pub struct McpClientPreset {
   pub id: &'static str,
   pub label: &'static str,
@@ -179,7 +261,7 @@ pub struct PageCopy {
   pub primary_cta_macos: &'static str,
   pub primary_cta_windows: &'static str,
   pub primary_cta_linux: &'static str,
-  pub github_cta: &'static str,
+  pub hero_ai_cta: &'static str,
   pub release_notes_cta: &'static str,
   pub all_packages_label: &'static str,
   pub trust_facts: &'static [TrustFact],
@@ -199,6 +281,11 @@ pub struct PageCopy {
   pub schema_panel_bar: &'static str,
   pub schema_panel_note: &'static str,
   pub wf_agents: WorkflowStory,
+  pub agents_loop_steps: &'static [AiLoopStep],
+  pub agents_guide_cta: &'static str,
+  pub agents_skill_cta: &'static str,
+  pub agents_cli_docs_cta: &'static str,
+  pub agents_mcp_docs_cta: &'static str,
   pub agents_terminal_bar: &'static str,
   pub agents_cli_comment: &'static str,
   pub agents_mcp_cmd_note: &'static str,
@@ -659,7 +746,7 @@ const EN_COMPARE_ROWS: &[CompareRow] = &[
   },
   CompareRow {
     dimension: "AI Agent CLI & MCP",
-    dataomni: "Built-in read-only cli & standard stdio mcp; dual read-only gates, PROD hidden",
+    dataomni: "Headless read-only dataomni CLI + SKILL.md & stdio MCP; dual read-only gates, PROD hidden",
     jvm_clients: "Requires external MCP server with separate DB credentials",
     commercial_native: "Requires external MCP server with separate DB credentials",
   },
@@ -711,7 +798,7 @@ const ZH_COMPARE_ROWS: &[CompareRow] = &[
   },
   CompareRow {
     dimension: "本地 AI 工具接入",
-    dataomni: "内置标准 stdio MCP 与只读 CLI，适配各类 AI 工具且物理隐藏 PROD",
+    dataomni: "无头只读 dataomni CLI + SKILL.md 与标准 stdio MCP，关掉 GUI 照常查库，物理隐藏 PROD",
     jvm_clients: "需额外部署第三方 MCP 服务并单独填写明文数据库账密",
     commercial_native: "无内置本地 MCP，需另配外部工具与账密",
   },
@@ -1237,7 +1324,7 @@ const ZH_FAQ: &[FaqItem] = &[
   },
   FaqItem {
     question: "除了 Claude Code，还能适配 Codex、Cursor 等其他 AI 工具吗？会不会误触生产库？",
-    answer: "全部原生适配。dataomni mcp 实现的是标准 stdio MCP 协议，dataomni cli 输出标准结构化 JSON，可直接接入 Claude Code、Codex、Cursor、Windsurf、GitHub Copilot、Gemini CLI、Zed 与 Claude Desktop 等任意支持 MCP 或命令行的工具。每条连接的 Agent 访问默认关闭；开启只读时由钥匙串口令签发 HMAC 凭证，篡改本地 JSON 无法越权；生产环境（PROD）连接在架构层彻底隐身，且所有查询均经过「方言词法白名单 + 数据库只读事务 ROLLBACK」双保险。",
+    answer: "全部原生适配。dataomni mcp 实现标准 stdio MCP 协议，无头 dataomni CLI 配合 SKILL.md 输出标准结构化 JSON，可直接接入 Claude Code、Codex、Cursor、Windsurf、GitHub Copilot、Gemini CLI、Zed 与 Claude Desktop 等任意工具。每条连接的 Agent 访问默认关闭；开启只读时由钥匙串口令签发 HMAC 凭证，篡改本地 JSON 无法越权；生产环境（PROD）连接在架构层彻底隐身，且所有查询均经过「方言词法白名单 + 数据库只读事务 ROLLBACK」双保险。",
   },
   FaqItem {
     question: "以后升级新版本（或者临时退回旧版本）会丢连接配置、工作区标签和历史记录吗？",
@@ -1245,10 +1332,53 @@ const ZH_FAQ: &[FaqItem] = &[
   },
 ];
 
+const EN_AI_LOOP_STEPS: &[AiLoopStep] = &[
+  AiLoopStep {
+    number: "01",
+    title: "Configure once in GUI",
+    detail: "Add your DEV / TEST / STAGING DB & SSH tunnel, save to OS keychain, and toggle Agent Read-only.",
+    badge: "Keychain + HMAC",
+  },
+  AiLoopStep {
+    number: "02",
+    title: "Close the desktop app",
+    detail: "No idle window or background daemon needed — the same binary runs headlessly from your shell or AI tool.",
+    badge: "Zero GUI Overhead",
+  },
+  AiLoopStep {
+    number: "03",
+    title: "Let AI query safely",
+    detail: "Attach SKILL.md + dataomni CLI or stdio MCP. PROD is physically invisible and writes fail with exit code 3.",
+    badge: "PROD Hidden · Exit 3",
+  },
+];
+
+const ZH_AI_LOOP_STEPS: &[AiLoopStep] = &[
+  AiLoopStep {
+    number: "01",
+    title: "GUI 里一次配好",
+    detail: "配好 DEV / TEST / STAGING 连接与 SSH 隧道、密码存系统钥匙串，手动开启「只读」授权。",
+    badge: "钥匙串 + HMAC",
+  },
+  AiLoopStep {
+    number: "02",
+    title: "直接关掉桌面窗口",
+    detail: "无需常驻数据库客户端，也无需在 .env 或提示词里贴密码；同一个二进制可完全无头运行。",
+    badge: "无头零常驻",
+  },
+  AiLoopStep {
+    number: "03",
+    title: "交给 AI 安全查库",
+    detail:
+      "把 SKILL.md + dataomni CLI 或 stdio MCP 交给 AI 自动查表排障；PROD 物理隐身、写语句硬拦截。",
+    badge: "PROD 隐身 · Exit 3",
+  },
+];
+
 pub static EN_COPY: PageCopy = PageCopy {
   locale: Locale::En,
   meta_title: "DataOmni — Native Rust GUI for SQL, MongoDB, Redis & Oracle",
-  meta_description: "MIT open-source database client (Tauri 2 + Rust) for PostgreSQL, MySQL, Oracle, MongoDB, Redis, Neo4j & ES. Previewed SQL, OS keychain, and read-only MCP.",
+  meta_description: "MIT native Rust database client for SQL, Oracle, MongoDB, Redis, Neo4j & ES. Previewed SQL edits, OS keychain, and headless read-only CLI + SKILL.md & MCP.",
   og_image_alt: "DataOmni native desktop database client for SQL, MongoDB, Redis, Neo4j, and Elasticsearch",
   skip_to_content: "Skip to main content",
   nav_workflows: "Workflows",
@@ -1259,12 +1389,12 @@ pub static EN_COPY: PageCopy = PageCopy {
   theme_light: "Light",
   theme_dark: "Dark",
   hero_title: "One native client for your SQL, document, KV, graph, and search databases.",
-  hero_lead: "Built with Tauri 2 and Rust — no 1.5 GB JVM, no tab caps, and zero plaintext passwords on disk. Preview every grid edit as exact SQL before commit, connect to Oracle out of the box, and give Claude Code, Codex, Cursor, or any MCP client strictly read-only access while keeping PROD invisible.",
+  hero_lead: "Native Tauri 2 + Rust — no 1.5 GB JVM, no tab caps, zero plaintext passwords. Configure test DBs & SSH once, close the app, and let Claude Code, Codex, or Cursor query headlessly via dataomni CLI + SKILL.md or stdio MCP while PROD stays physically hidden.",
   primary_download_default: "Download DataOmni",
   primary_cta_macos: "Download for macOS (.dmg)",
   primary_cta_windows: "Download for Windows (.exe)",
   primary_cta_linux: "Download for Linux (.deb)",
-  github_cta: "View on GitHub",
+  hero_ai_cta: "AI Headless Workflow",
   release_notes_cta: "Release notes",
   all_packages_label: "All installers:",
   trust_facts: EN_TRUST_FACTS,
@@ -1273,51 +1403,56 @@ pub static EN_COPY: PageCopy = PageCopy {
   ecosystem_strip_label: "19 database engines (20 tested server profiles) verified against real instances:",
   engine_badges: ENGINE_BADGES,
   workflows_heading: "Built around how engineers actually debug, edit, and ship data",
-  workflows_intro: "Every workflow in DataOmni answers a concrete failure mode of traditional database GUIs — heavy runtimes, silent cell overwrites, opaque errors, and unsafe credential sharing.",
+  workflows_intro: "From headless AI test-DB queries to previewed row edits and bundled enterprise drivers — every workflow solves a real day-to-day failure mode.",
   wf_native: WorkflowStory {
     title: "Native Rust speed, with Oracle and enterprise quirks solved out of the box",
-    lead: "Stop juggling separate tools for Postgres, Oracle, MongoDB, and Redis — or spending half an afternoon configuring Instant Client paths and SSH tunnels.",
+    lead: "One lightweight desktop binary for PostgreSQL, Oracle, MongoDB, Redis, Neo4j, and Elasticsearch — zero JVM bloat or driver-path hunting.",
     bullets: &[
-      "Single native Tauri 2 binary backed by Rust drivers; built-in DuckDB 2.0 streams local CSV/Parquet/JSON files and profiles results without hogging RAM.",
-      "Oracle Instant Client (Basic Light) is bundled right inside the installer, alongside a built-in local relay for openGauss sha256/SM3 and KingbaseES presets.",
-      "Connection failures tell you exactly which layer broke: DNS lookup, refused TCP port, TLS handshake, SSH known_hosts fingerprint, or credentials.",
+      "Single Tauri 2 + Rust binary using OS WebView, with built-in DuckDB 2.0 streaming local CSV, Parquet, and JSON offline.",
+      "Bundles Oracle Instant Client (Basic Light), openGauss sha256/SM3 local relay, and KingbaseES presets right inside the installer.",
+      "Pinpoints which layer failed on connect: DNS lookup, refused TCP port, TLS handshake, SSH host key, or credentials.",
     ],
   },
   wf_native_panel_bar: "Runtime & zero-ceremony stack",
   wf_native_specs: EN_NATIVE_SPECS,
   wf_guardrails: WorkflowStory {
     title: "Excel-grade grid ergonomics with zero silent blur commits",
-    lead: "Inspect, filter, and batch-edit wide tables at spreadsheet speed — without risking a silent UPDATE or overwriting a row changed by another session.",
+    lead: "Filter, compare, and batch-edit wide tables at spreadsheet speed — without ever risking a silent UPDATE or overwriting another session's change.",
     bullets: &[
-      "Drag-select cell rectangles for live exact BigInt sum/avg/min/max, right-click quick cell filters, Shift+click multi-column sort, drag-reorder columns, 2-row diff, and copy column as SQL IN (...).",
-      "Edits, inserts, deletes, and Cmd+D batch fills queue locally and preview as exact parameterized SQL with original values in WHERE; if affected_rows disagrees, the transaction rolls back.",
-      "Connections carry explicit DEV, TEST, STAGING, or PROD badges, enforcing stricter confirmation before DROP, TRUNCATE, or unguarded writes.",
+      "Rectangular cell selection with exact BigInt sum/avg/min/max, quick filters, Shift+click multi-sort, 2-row diff, and SQL IN (...) copy.",
+      "Every edit, delete, and Cmd+D fill queues locally and previews exact parameterized SQL with original-value WHERE checks — rolling back on mismatch.",
+      "Explicit DEV, TEST, STAGING, and PROD environment badges enforce stricter confirmation before DROP, TRUNCATE, or unguarded writes.",
     ],
   },
   sql_preview_bar: "Queued edit preview · 1 cell modified",
   sql_preview_note: "If another session changed price from 429 in the meantime, affected_rows is 0 and the entire batch rolls back.",
   wf_schema: WorkflowStory {
-    title: "DuckDB profiling, multi-engine diagnostics, schema diff & deterministic codegen",
-    lead: "Move from ad-hoc queries to deep data diagnostics and structural engineering — offline, deterministic, and without external BI plugins.",
+    title: "DuckDB profiling, multi-engine checkups, schema diff & deterministic codegen",
+    lead: "Run column diagnostics, engine-native health checks, cross-DB schema sync, and ORM code generation completely offline.",
     bullets: &[
-      "Profile query results or bounded table samples via built-in DuckDB (nulls, outliers, histograms, correlations), reconcile against local CSV/Parquet, and plot stacked/area/scatter/heatmap charts.",
-      "Inspect live relational sessions & lock waits on demand, plus native read-only checkups for Redis (prefix memory/TTL/BigKey), MongoDB (schema drift & zombie indexes), ES, and Neo4j.",
-      "Diff schemas across two connections into sync scripts, inspect >10x skew execution plans, export ER diagrams, and generate Prisma, TypeORM, MikroORM, SeaORM, or sqlx models deterministically.",
+      "Built-in DuckDB profiles columns in milliseconds (null spikes, outliers, histograms, correlations) and reconciles local CSV/Parquet files.",
+      "On-demand active sessions & lock waits for SQL, plus read-only checkups for Redis (BigKey/TTL), MongoDB (schema drift/zombie indexes), ES, and Neo4j.",
+      "Diff two schemas into reviewable DDL scripts, inspect >10x skew execution plans, export ER diagrams, and generate Prisma, TypeORM, SeaORM, or sqlx models.",
     ],
   },
   schema_panel_bar: "Schema diff & deterministic Rust / TypeScript codegen",
   schema_panel_note: "Generated directly from live catalog metadata — 100% deterministic, offline, and repeatable.",
   wf_agents: WorkflowStory {
-    title: "Standard MCP & CLI for every AI coding tool, with PROD physically hidden",
-    lead: "Connect Claude Code, Codex, Cursor, Windsurf, Copilot, Gemini CLI, or Claude Desktop directly to your configured connections and SSH tunnels — without ever pasting a password into a config file.",
+    title: "Configure test DBs once, close the GUI, and let AI query headlessly",
+    lead: "Hand dataomni CLI + SKILL.md (or stdio MCP) to Claude Code, Codex, Cursor, Windsurf, or Gemini CLI. Reuse your saved SSH tunnels and OS keychain secrets without ever pasting a password — while PROD stays invisible.",
     bullets: &[
-      "Off by default per connection. Enabling read-only access binds an HMAC capability to your OS keychain secret — editing JSON on disk cannot unlock it.",
-      "Production (PROD) connections are structurally invisible to both dataomni cli and dataomni mcp.",
-      "Every query passes two independent barriers: a dialect-specific read-only lexer gate plus a database read-only transaction that always ends in ROLLBACK.",
+      "Opt-in per non-production connection: enabling Read-only signs an HMAC-SHA256 grant in your OS keychain so editing JSON on disk cannot unlock access.",
+      "Production (PROD) connections are physically hidden from both headless dataomni CLI and dataomni mcp.",
+      "Every query passes a dialect read-only lexer gate plus a database READ ONLY transaction ending in ROLLBACK (writes exit with code 3).",
     ],
   },
-  agents_terminal_bar: "dataomni mcp & dataomni cli",
-  agents_cli_comment: "# Export full CLI schema & usage for any terminal agent",
+  agents_loop_steps: EN_AI_LOOP_STEPS,
+  agents_guide_cta: "Explore AI Workflow",
+  agents_skill_cta: "SKILL.md",
+  agents_cli_docs_cta: "CLI Reference",
+  agents_mcp_docs_cta: "MCP Guide",
+  agents_terminal_bar: "Headless dataomni CLI · MCP",
+  agents_cli_comment: "# Export drop-in SKILL.md for Claude Code, Codex, or Cursor",
   agents_mcp_cmd_note: "Standard stdio MCP — pick your OS and AI tool, then copy:",
   agents_mcp_windows_note: "Uses the default Windows NSIS install directory (%LOCALAPPDATA%\\DataOmni\\dataomni.exe; MSI defaults to C:\\Program Files\\DataOmni\\dataomni.exe). If you chose a custom directory during installation, point to dataomni.exe inside that folder (and replace <USER> in mcp.json).",
   agents_mcp_aria_label: "MCP client configuration presets",
@@ -1377,7 +1512,7 @@ pub static EN_COPY: PageCopy = PageCopy {
 pub static ZH_COPY: PageCopy = PageCopy {
   locale: Locale::Zh,
   meta_title: "DataOmni — 原生 Rust 数据库客户端 | SQL · MongoDB · Redis",
-  meta_description: "MIT 开源跨平台数据库客户端（Tauri 2 + Rust），连齐 PostgreSQL、MySQL、Oracle、ClickHouse、MongoDB、Redis、Neo4j 与 ES。改表先审 SQL、钥匙串存密、内置只读 MCP。",
+  meta_description: "MIT 开源跨平台数据库客户端（Tauri 2 + Rust），连齐 PostgreSQL、MySQL、Oracle、ClickHouse、MongoDB、Redis、Neo4j 与 ES。改表先审 SQL、钥匙串存密、内置无头只读 CLI、SKILL.md 与 MCP。",
   og_image_alt: "DataOmni 原生跨平台桌面数据库客户端界面预览（支持关系库、MongoDB、Redis、Neo4j 与 ES）",
   skip_to_content: "跳到主要内容",
   nav_workflows: "核心体验",
@@ -1388,12 +1523,12 @@ pub static ZH_COPY: PageCopy = PageCopy {
   theme_light: "浅色",
   theme_dark: "深色",
   hero_title: "一个原生轻量客户端，连齐关系库与 MongoDB、Redis、Neo4j、ES。",
-  hero_lead: "基于 Tauri 2 与 Rust 原生构建——告别上 GB 的 JVM 内存占用、标签页数量限制与明文落盘密码。装完直连 Oracle，每一次改表先审真实 SQL 再进单事务提交，还能为 Claude Code、Codex、Cursor 等各类 AI 工具开启物理隔离生产库的只读 MCP。",
+  hero_lead: "基于 Tauri 2 与 Rust 原生构建——告别上 GB JVM 内存、标签页上限与明文密码。在 GUI 里配好测试库与 SSH 后直接关掉窗口，把 dataomni CLI + SKILL.md 或只读 MCP 交给 Claude Code、Codex、Cursor 自动化查库，生产库（PROD）彻底隐身。",
   primary_download_default: "免费下载 DataOmni",
   primary_cta_macos: "下载 macOS 版（Apple Silicon .dmg）",
   primary_cta_windows: "下载 Windows 版（x64 .exe）",
   primary_cta_linux: "下载 Linux 版（x64 .deb）",
-  github_cta: "GitHub 源码",
+  hero_ai_cta: "AI 无头查库工作流",
   release_notes_cta: "版本说明",
   all_packages_label: "全平台安装包：",
   trust_facts: ZH_TRUST_FACTS,
@@ -1402,51 +1537,56 @@ pub static ZH_COPY: PageCopy = PageCopy {
   ecosystem_strip_label: "19 种数据库引擎（20 份真库实测档案）全部经真实实例冒烟验证：",
   engine_badges: ENGINE_BADGES,
   workflows_heading: "针对数据库客户端最痛的四个瞬间重新设计",
-  workflows_intro: "不堆砌用不上的花哨噱头。DataOmni 的每一处设计，都对应日常查库、改数据、对表结构与配合 AI 排障时的真实痛点。",
+  workflows_intro: "从无头 AI 自动化查测试库、防覆盖事务改表，到内置 Oracle 与多引擎体检——每一处都直击日常开发真实痛点。",
   wf_native: WorkflowStory {
     title: "原生 Rust 秒开，连 Oracle 与国产兼容库也免折腾",
-    lead: "不必再为了查 Postgres、Oracle、MongoDB 和 Redis 同时开四五个客户端，也不用花半天配 Instant Client 环境变量。",
+    lead: "一个轻量原生安装包覆盖 PostgreSQL、Oracle、MongoDB、Redis、Neo4j 与 ES，告别多客户端切换与驱动折腾。",
     bullets: &[
-      "Tauri 2 + Rust 原生构建，直接复用操作系统 WebView；内置 DuckDB 2.0 流式直查本地 CSV/Parquet/JSON 文件与列级画像，不撑爆内存。",
-      "安装包随包内置 Oracle Instant Client（Basic Light），并内置 openGauss sha256/国密 SM3 本地转发口与人大金仓预设，开箱即连。",
-      "连不上时绝不只报一句笼统的超时：精准区分域名不存在、端口拒绝、TLS 握手中断、SSH known_hosts 指纹变更或凭据错误。",
+      "Tauri 2 + Rust 复用系统 WebView，内置 DuckDB 2.0 离线流式直查本地 CSV / Parquet / JSON 文件。",
+      "随包内置 Oracle Instant Client（Basic Light）、openGauss sha256/国密 SM3 本地转发口与人大金仓预设。",
+      "连不上时精准定位故障层：DNS 解析、TCP 端口拒绝、TLS 握手、SSH 指纹变更或账号凭据错误。",
     ],
   },
   wf_native_panel_bar: "原生运行栈与开箱即用能力",
   wf_native_specs: ZH_NATIVE_SPECS,
   wf_guardrails: WorkflowStory {
     title: "类 Excel 网格效率，叠加绝不「失焦暗自提交」的写护栏",
-    lead: "用电子表格般的顺手交互排查、对比与批量修改宽表数据，同时彻底杜绝鼠标失焦悄悄发 UPDATE 或静默覆盖他人修改。",
+    lead: "像电子表格一样排查与批量改数据，同时彻底杜绝鼠标失焦悄悄发 UPDATE 或静默覆盖他人修改。",
     bullets: &[
-      "支持矩形拖拽框选实时精确 BigInt 求和/均值/最值、右键按值快筛、Shift+点击多列排序、拖动换列、双行并排差异对比与单列 SQL IN (…) 提取。",
-      "增删改与 Cmd+D 批量填充一律入队预览真实参数化 SQL，WHERE 带上原值做乐观并发校验，单事务逐条核对受影响行数，不符立即整批回滚。",
-      "连接自带文字与颜色双重环境档位（DEV / TEST / STAGING / PROD），对 DROP、TRUNCATE 与无条件改删执行分级拦截确认。",
+      "矩形拖拽框选实时精确 BigInt 求和/均值/最值、右键快筛、Shift+点击多列排序、双行对比与单列 SQL IN (…) 提取。",
+      "增删改与 Cmd+D 批量填充一律入队预览真实参数化 SQL，WHERE 校验原值并核对受影响行数，不符立即整批回滚。",
+      "连接自带 DEV / TEST / STAGING / PROD 颜色与文字环境档位，对 DROP、TRUNCATE 与无条件写操作分级拦截。",
     ],
   },
   sql_preview_bar: "待提交变更预览 · 已修改 1 个单元格",
   sql_preview_note: "若提交前其他会话已将 price 改离 429，受影响行数为 0，整批变更立即回滚，绝不静默覆盖。",
   wf_schema: WorkflowStory {
     title: "DuckDB 画像体检、多引擎诊断、结构比对与确定性代码生成",
-    lead: "把数据质量体检、慢查询与锁等待排查、跨库结构同步和模型代码生成收进同一套离线确定性工作流。",
+    lead: "把列级数据质量体检、多引擎健康诊断、双库结构同步与模型代码生成收进离线确定性工作流。",
     bullets: &[
-      "内置受控内存 DuckDB 毫秒级生成列级画像（空值/首尾空格/异常高位/直方图/相关性），支持附加本地 CSV/Parquet 对账与堆叠/面积/散点/热力图导出。",
-      "按需手动刷新关系库活跃会话与锁等待（零后台轮询），并提供 Redis（前缀内存/TTL/BigKey）、MongoDB（Schema 漂移与僵尸索引）、ES 与 Neo4j 原生体检。",
-      "双库结构比对生成可审阅 DDL 同步脚本，可视化解析执行计划树（标出 10 倍偏差算子），导出整库 ER 图并确定性生成 Prisma/TypeORM/SeaORM/sqlx 代码。",
+      "内置受控内存 DuckDB 毫秒级生成列画像（空值、异常值、直方图、相关性），并支持附加本地 CSV/Parquet 对账与出图。",
+      "按需刷新关系库活跃会话与锁等待，内置 Redis（前缀内存/BigKey/TTL）、MongoDB（Schema 漂移/僵尸索引）、ES 与 Neo4j 体检。",
+      "双库结构比对输出可审阅同步脚本，可视化标出 10 倍偏差执行计划算子，导出 ER 图并生成 Prisma / TypeORM / SeaORM / sqlx 模型。",
     ],
   },
   schema_panel_bar: "双库结构差异同步 & 确定性模型代码生成",
   schema_panel_note: "直接从实时表目录元数据确定性推导——完全离线、零幻觉、每次输出一致。",
   wf_agents: WorkflowStory {
-    title: "标准 MCP 与 CLI 适配各类 AI 工具，生产库在架构层彻底隐身",
-    lead: "支持 Claude Code、Codex、Cursor、Windsurf、GitHub Copilot、Gemini CLI 与 Claude Desktop——直接复用已配好的开发库与 SSH 隧道查结构、跑诊断查询，全程无需在任何配置文件里粘贴数据库密码。",
+    title: "配好测试库就能关掉 GUI，把只读查库安全交给 AI",
+    lead: "把无头 dataomni CLI + SKILL.md（或标准 stdio MCP）交给 Claude Code、Codex、Cursor 或 Gemini CLI——直接复用已配好的 SSH 隧道与系统钥匙串自动查测试库，全程零密码粘贴，生产库物理隐身。",
     bullets: &[
-      "每条连接默认关闭 Agent 访问；手动开启只读时用钥匙串口令签发 HMAC 凭证，只改磁盘上的 connections.json 无法越权。",
-      "标记为生产环境（PROD）的连接在任何参数下对 dataomni cli 与 dataomni mcp 均不可见，从根源杜绝误连线上库。",
-      "每条查询先过各方言只读词法闸门（拦截写操作、DDL 与 pg_sleep 等副作用函数），再放进数据库只读事务执行并以 ROLLBACK 收尾。",
+      "每条非生产连接默认关闭授权；开启「只读」后用钥匙串口令签发 HMAC-SHA256 凭证，手工改 JSON 无法越权。",
+      "标记为生产环境（PROD）的连接对无头 dataomni CLI 与 dataomni mcp 均物理不可见，从根源杜绝误触线上库。",
+      "每条语句必过「方言只读词法闸门 + 数据库 READ ONLY 事务 ROLLBACK」双保险，写语句与 DDL 直接拒绝（exit code 3）。",
     ],
   },
-  agents_terminal_bar: "dataomni mcp 与 dataomni cli",
-  agents_cli_comment: "# 导出完整调用规范，供任意支持命令行的 AI 工具直接读取",
+  agents_loop_steps: ZH_AI_LOOP_STEPS,
+  agents_guide_cta: "查看完整 AI 无头查库工作流",
+  agents_skill_cta: "SKILL.md",
+  agents_cli_docs_cta: "CLI 参考",
+  agents_mcp_docs_cta: "MCP 配置指南",
+  agents_terminal_bar: "无头 dataomni CLI · MCP",
+  agents_cli_comment: "# 导出 SKILL.md，交给 Claude Code、Codex、Cursor 或任意 Agent",
   agents_mcp_cmd_note: "标准 stdio MCP 协议，选择操作系统与 AI 工具即可一键复制：",
   agents_mcp_windows_note: "默认按 Windows NSIS 安装目录生成（%LOCALAPPDATA%\\DataOmni\\dataomni.exe；MSI 默认在 C:\\Program Files\\DataOmni\\dataomni.exe）。若安装时自定义了安装目录，请改为自定义目录下的 dataomni.exe（mcp.json 中的 <USER> 请替换为本机用户名）。",
   agents_mcp_aria_label: "MCP 客户端配置预设切换",
@@ -1502,3 +1642,274 @@ pub static ZH_COPY: PageCopy = PageCopy {
   footer_issues: "问题反馈",
   footer_license: "MIT 许可证",
 };
+
+// ============================================================================
+// AI HEADLESS WORKFLOW LANDING PAGE (/ai-workflow/ & /zh/ai-workflow/)
+// ============================================================================
+
+const EN_AI_INSTALL_TABS: &[CodeTab] = &[
+  CodeTab {
+    id: "macos",
+    os_targets: "macos",
+    label: "macOS",
+    lang: CodeLang::Shell,
+    copy_text: Some("mkdir -p ~/.claude/skills/dataomni && dataomni guide > ~/.claude/skills/dataomni/SKILL.md"),
+    raw_code: "# Export SKILL.md matching your binary\nmkdir -p ~/.claude/skills/dataomni\ndataomni guide \\\n  > ~/.claude/skills/dataomni/SKILL.md\n\n# Or pull the hosted SKILL.md directly\ncurl -fsSL https://dataomni.dev/SKILL.md \\\n  -o ~/.claude/skills/dataomni/SKILL.md",
+  },
+  CodeTab {
+    id: "windows",
+    os_targets: "windows",
+    label: "Windows (PowerShell)",
+    lang: CodeLang::PowerShell,
+    copy_text: Some("New-Item -ItemType Directory -Force \"$HOME\\.claude\\skills\\dataomni\" | Out-Null; dataomni guide | Set-Content -Encoding utf8 \"$HOME\\.claude\\skills\\dataomni\\SKILL.md\""),
+    raw_code: "# Export UTF-8 SKILL.md from dataomni.exe\n$dir = \"$HOME\\.claude\\skills\\dataomni\"\nNew-Item -ItemType Directory -Force $dir | Out-Null\ndataomni guide |\n  Set-Content -Encoding utf8 \"$dir\\SKILL.md\"\n\n# Or download the hosted SKILL.md\nInvoke-WebRequest \"https://dataomni.dev/SKILL.md\" `\n  -OutFile \"$dir\\SKILL.md\"",
+  },
+  CodeTab {
+    id: "linux",
+    os_targets: "linux",
+    label: "Linux",
+    lang: CodeLang::Shell,
+    copy_text: Some("mkdir -p ~/.claude/skills/dataomni && dataomni guide > ~/.claude/skills/dataomni/SKILL.md"),
+    raw_code: "# .deb / .rpm puts /usr/bin/dataomni on PATH\nmkdir -p ~/.claude/skills/dataomni\ndataomni guide \\\n  > ~/.claude/skills/dataomni/SKILL.md\n\n# Or pull the hosted SKILL.md directly\ncurl -fsSL https://dataomni.dev/SKILL.md \\\n  -o ~/.claude/skills/dataomni/SKILL.md",
+  },
+];
+
+const ZH_AI_INSTALL_TABS: &[CodeTab] = &[
+  CodeTab {
+    id: "macos",
+    os_targets: "macos",
+    label: "macOS",
+    lang: CodeLang::Shell,
+    copy_text: Some("mkdir -p ~/.claude/skills/dataomni && dataomni guide > ~/.claude/skills/dataomni/SKILL.md"),
+    raw_code: "# 推荐：由本机二进制导出同版本 SKILL.md\nmkdir -p ~/.claude/skills/dataomni\ndataomni guide \\\n  > ~/.claude/skills/dataomni/SKILL.md\n\n# 或直接从官网拉取托管版 SKILL.md\ncurl -fsSL https://dataomni.dev/SKILL.md \\\n  -o ~/.claude/skills/dataomni/SKILL.md",
+  },
+  CodeTab {
+    id: "windows",
+    os_targets: "windows",
+    label: "Windows (PowerShell)",
+    lang: CodeLang::PowerShell,
+    copy_text: Some("New-Item -ItemType Directory -Force \"$HOME\\.claude\\skills\\dataomni\" | Out-Null; dataomni guide | Set-Content -Encoding utf8 \"$HOME\\.claude\\skills\\dataomni\\SKILL.md\""),
+    raw_code: "# 推荐：由本机 dataomni.exe 导出 UTF-8 SKILL.md\n$dir = \"$HOME\\.claude\\skills\\dataomni\"\nNew-Item -ItemType Directory -Force $dir | Out-Null\ndataomni guide |\n  Set-Content -Encoding utf8 \"$dir\\SKILL.md\"\n\n# 或直接从官网拉取托管版 SKILL.md\nInvoke-WebRequest \"https://dataomni.dev/SKILL.md\" `\n  -OutFile \"$dir\\SKILL.md\"",
+  },
+  CodeTab {
+    id: "linux",
+    os_targets: "linux",
+    label: "Linux",
+    lang: CodeLang::Shell,
+    copy_text: Some("mkdir -p ~/.claude/skills/dataomni && dataomni guide > ~/.claude/skills/dataomni/SKILL.md"),
+    raw_code: "# .deb / .rpm 安装后已自带 /usr/bin/dataomni\nmkdir -p ~/.claude/skills/dataomni\ndataomni guide \\\n  > ~/.claude/skills/dataomni/SKILL.md\n\n# 或直接从官网拉取托管版 SKILL.md\ncurl -fsSL https://dataomni.dev/SKILL.md \\\n  -o ~/.claude/skills/dataomni/SKILL.md",
+  },
+];
+
+const EN_AI_CHECKPOINTS: &[AiCheckpoint] = &[
+  AiCheckpoint {
+    title: "1. Discover open non-production databases",
+    detail: "dataomni connections returns only DEV / TEST / STAGING profiles you explicitly unlocked. Production profiles never appear.",
+  },
+  AiCheckpoint {
+    title: "2. Read real schema & local notes before writing SQL",
+    detail: "dictionary and schema return exact columns, types, PKs, FKs, and your local semantics notes so agents stop hallucinating column names.",
+  },
+  AiCheckpoint {
+    title: "3. Profile with DuckDB & bind parameters cleanly",
+    detail: "profile summarizes distributions without dumping raw tables into LLM context; query binds :name parameters natively without logging values.",
+  },
+  AiCheckpoint {
+    title: "4. Hard refusal on writes, DDL, or PROD targets",
+    detail: "Any UPDATE, DELETE, DROP, multi-statement, or $out/$merge fails at the read-only gate with deterministic exit code 3.",
+  },
+];
+
+const ZH_AI_CHECKPOINTS: &[AiCheckpoint] = &[
+  AiCheckpoint {
+    title: "1. 自动发现已开放的非生产测试库",
+    detail: "dataomni connections 只返回你明确授权的 DEV / TEST / STAGING 连接；标为 PROD 的生产库永远不会出现在列表里。",
+  },
+  AiCheckpoint {
+    title: "2. 先读真实表结构与本地语义备注，再写 SQL",
+    detail: "dictionary 与 schema 直接给出真实字段、类型、主外键和业务语义备注，让 AI 彻底告别瞎猜字段名。",
+  },
+  AiCheckpoint {
+    title: "3. DuckDB 画像降噪 + 命名参数安全查询",
+    detail: "profile 在本地用内置 DuckDB 算出空值率与分布摘要，不把整张大表塞爆上下文；query 支持 :name 驱动真绑定且值不入日志。",
+  },
+  AiCheckpoint {
+    title: "4. 写语句、DDL 与生产库一律硬拦截",
+    detail: "任何 UPDATE、DELETE、DROP、多语句或 MongoDB $out/$merge 均在词法闸门与只读事务前直接拒绝，返回确定性退出码 3。",
+  },
+];
+
+const EN_AI_COMPARE_ROWS: &[AiCompareRow] = &[
+  AiCompareRow {
+    dimension: "Database passwords",
+    traditional: "Pasted in plaintext inside .env, mcp.json, or terminal prompts",
+    dataomni: "Stored exclusively in macOS Keychain, Windows Credential Manager, or Linux Secret Service",
+  },
+  AiCompareRow {
+    dimension: "Production (PROD) safety",
+    traditional: "Relies on system-prompt reminders not to touch the wrong URL",
+    dataomni: "PROD connections are physically hidden — omitted from listings and return not_found",
+  },
+  AiCompareRow {
+    dimension: "Local JSON tampering",
+    traditional: "Editing a config file silently grants full access to any host",
+    dataomni: "Opt-in Read-only grant is HMAC-SHA256 signed by your OS keychain secret (<id>#agent)",
+  },
+  AiCompareRow {
+    dimension: "Write & DDL prevention",
+    traditional: "Depends on prompt discipline or remembering to create a separate DB role",
+    dataomni: "Dual barrier: dialect read-only lexer gate + DB READ ONLY transaction ending in ROLLBACK (exit 3)",
+  },
+  AiCompareRow {
+    dimension: "SSH tunnels & revocation",
+    traditional: "Manual ssh -L scripts and restarting external MCP servers after changes",
+    dataomni: "Reuses configured SSH tunnels (persistent in MCP); turning off access in GUI revokes on next call",
+  },
+];
+
+const ZH_AI_COMPARE_ROWS: &[AiCompareRow] = &[
+  AiCompareRow {
+    dimension: "数据库口令存放",
+    traditional: "明文粘贴在 .env、mcp.json 或聊天提示词里，易随仓库或日志泄露",
+    dataomni: "仅存 macOS 钥匙串、Windows 凭据管理器或 Linux Secret Service，磁盘零明文",
+  },
+  AiCompareRow {
+    dimension: "生产库（PROD）隔离",
+    traditional: "只能靠提示词口头嘱咐 AI「不要连错库」，本质毫无硬边界",
+    dataomni: "PROD 连接在架构层物理隐身——列表不返回，按名强行调用直接报 not_found",
+  },
+  AiCompareRow {
+    dimension: "防本地配置篡改",
+    traditional: "任意本地进程改一行配置文件就能把权限放开",
+    dataomni: "开启只读时由钥匙串口令签发 HMAC-SHA256 凭证（<id>#agent），手工改 JSON 无法越权",
+  },
+  AiCompareRow {
+    dimension: "写语句与 DDL 拦截",
+    traditional: "依赖模型自觉或额外维护只读账号，一旦越权即刻改坏数据",
+    dataomni: "方言只读词法白名单 + 数据库 READ ONLY 事务强制 ROLLBACK 双保险，拦截返回退出码 3",
+  },
+  AiCompareRow {
+    dimension: "SSH 隧道与即时撤销",
+    traditional: "手写 ssh -L 脚本保活，收回权限还得重启外部 MCP 进程",
+    dataomni: "自动复用已配 SSH 隧道（MCP 单会话持久化）；GUI 关闭授权后下一次调用立即失效",
+  },
+];
+
+pub static EN_AI_WORKFLOW: AiWorkflowCopy = AiWorkflowCopy {
+  locale: Locale::En,
+  meta_title: "AI Headless DB Workflow — DataOmni CLI, SKILL.md & MCP",
+  meta_description: "Configure test DBs & SSH once in DataOmni, close the GUI, and let Claude Code, Codex, or Cursor query headlessly via CLI + SKILL.md or MCP with PROD hidden.",
+  breadcrumb_home: "Home",
+  breadcrumb_current: "AI Headless Workflow",
+  eyebrow: "HEADLESS CLI · SKILL.md · STDIO MCP · PROD HIDDEN",
+  hero_title: "Configure your test DB once. Close the GUI. Let AI query safely.",
+  hero_lead: "Stop pasting database passwords into .env or third-party MCP configs, and stop keeping a heavy database client open while coding. Set up your DEV / TEST / STAGING connections and SSH tunnels once in DataOmni, close the window, and hand headless read-only access to Claude Code, Codex, Cursor, Windsurf, or Gemini CLI — with PROD physically invisible.",
+  primary_cta_prefix: "Download DataOmni",
+  skill_cta: "View SKILL.md",
+  cli_docs_cta: "CLI Reference",
+  mcp_docs_cta: "MCP Setup Guide",
+  loop_heading: "The 3-step headless loop",
+  loop_intro: "Use the desktop GUI once as your visual connection & keychain vault — then let your terminal agents inspect SQL and NoSQL test databases at full speed.",
+  loop_steps: EN_AI_LOOP_STEPS,
+  walkthrough_heading: "What an automated debugging loop actually looks like",
+  walkthrough_intro: "One headless binary covers PostgreSQL, MySQL, Oracle, SQLite, DuckDB, ClickHouse, MariaDB, TiDB, OceanBase, CockroachDB, openGauss, KingbaseES, MongoDB, Redis, Neo4j, and Elasticsearch.",
+  walkthrough_checkpoints: EN_AI_CHECKPOINTS,
+  walkthrough_terminal_bar: "Headless agent session · GUI closed",
+  walkthrough_terminal_note: "Piped / agent calls automatically emit compact single-line JSON (schema: 1) with zero ANSI codes; interactive terminals pretty-print with syntax color. Raw SQL and bind values are never written to audit logs.",
+  setup_heading: "Pick your integration path: SKILL.md + CLI or stdio MCP",
+  setup_intro: "Both paths run inside the exact same signed binary and enforce identical keychain grants, read-only gates, and production invisibility.",
+  cli_path_badge: "BEST FOR TERMINAL AGENTS & SCRIPTS",
+  cli_path_title: "SKILL.md + Headless dataomni CLI",
+  cli_path_summary: "Zero background server. Drop SKILL.md into Claude Code, Codex, Antigravity, or Cursor so the agent immediately knows every command, bind flag, and exit code.",
+  cli_path_bullets: &[
+    "Works across SQL, MongoDB, Redis, Neo4j, Elasticsearch, schema diff, DuckDB profiling, local CSV/Parquet files, and logical backups.",
+    "Export SKILL.md directly from your installed binary (dataomni guide) or curl https://dataomni.dev/SKILL.md.",
+    "Deterministic exit codes 0–4 tell agents whether to fix SQL syntax (1), request opt-in (2), or halt immediately on write refusal (3).",
+  ],
+  cli_install_label: "Install SKILL.md for terminal agents",
+  cli_install_tabs: EN_AI_INSTALL_TABS,
+  cli_path_skill_link: "Open raw SKILL.md",
+  cli_path_docs_link: "Read full CLI reference",
+  mcp_path_badge: "BEST FOR SSH TUNNELS & IDE / DESKTOP CLIENTS",
+  mcp_path_title: "Persistent stdio MCP (dataomni mcp)",
+  mcp_path_summary: "Standard JSON-RPC 2.0 over stdio for Claude Code, Codex, Cursor, Windsurf, Copilot, Gemini CLI, Zed, and Claude Desktop — zero shell access required.",
+  mcp_path_bullets: &[
+    "Reuses a single persistent SSH tunnel across multi-step tool loops, avoiding jump-host MaxStartups / PerSourcePenalties rate limits.",
+    "Exposes 13 tools marked readOnlyHint: true (connections, dictionary, schema, ddl, query, explain, profile, diff, test, mongo, redis, neo4j, es).",
+    "Intentionally excludes export, backup, and csv-preview so non-shell clients have zero host filesystem side-channels.",
+  ],
+  mcp_path_bar: "Register dataomni mcp",
+  mcp_path_docs_link: "Read full MCP setup guide",
+  safety_heading: "Security by architecture, not prompt promises",
+  safety_intro: "Why using DataOmni as your local credential vault beats scattering database URLs across .env files and external MCP plugins.",
+  safety_col_dimension: "Security boundary",
+  safety_col_traditional: "Pasted URLs in .env / 3rd-party MCP",
+  safety_col_dataomni: "DataOmni Headless Vault (CLI + MCP)",
+  safety_rows: EN_AI_COMPARE_ROWS,
+  safety_footnote: "Honest scope note: SQL Server is intentionally excluded from Agent CLI / MCP access because TDS lacks a session-level READ ONLY transaction guarantee. For defense in depth, pair DataOmni with a least-privilege read-only database user.",
+  cta_heading: "Ready to connect your AI coding assistant safely?",
+  cta_body: "Install DataOmni (MIT open source, macOS notarized, Windows & Linux packages), configure your test database once, close the window, and hand over SKILL.md or stdio MCP.",
+};
+
+pub static ZH_AI_WORKFLOW: AiWorkflowCopy = AiWorkflowCopy {
+  locale: Locale::Zh,
+  meta_title: "AI 无头查库工作流 — DataOmni CLI、SKILL.md 与只读 MCP",
+  meta_description: "在 DataOmni 配好测试库与 SSH 后即可关闭界面，将只读 dataomni CLI、SKILL.md 或 stdio MCP 交给 Claude Code、Codex 与 Cursor 自动化查库，系统钥匙串存密、生产库物理隐身。",
+  breadcrumb_home: "首页",
+  breadcrumb_current: "AI 无头查库工作流",
+  eyebrow: "无头 CLI · SKILL.md · STDIO MCP · 生产库隐身",
+  hero_title: "GUI 里配好测试库就能关掉，把只读查库安全交给 AI。",
+  hero_lead: "告别把数据库密码明文粘贴到 .env 或第三方 MCP 配置，也不用一边写代码一边挂着笨重的数据库客户端。在 DataOmni 里把开发/测试库与 SSH 隧道配好一次、保存口令进系统钥匙串后即可关闭窗口，把无头 dataomni CLI + SKILL.md 或标准 stdio MCP 交给 Claude Code、Codex、Cursor、Windsurf 或 Gemini CLI 自动化查库——生产库（PROD）物理隐身。",
+  primary_cta_prefix: "下载 DataOmni",
+  skill_cta: "查看 SKILL.md",
+  cli_docs_cta: "命令行 CLI 参考",
+  mcp_docs_cta: "只读 MCP 指南",
+  loop_heading: "三步跑通无头 AI 查库闭环",
+  loop_intro: "把桌面端当作一次性的可视化连接与钥匙串保险库；配置完毕关掉窗口，AI 工具即可全速安全访问测试库。",
+  loop_steps: ZH_AI_LOOP_STEPS,
+  walkthrough_heading: "真实 AI 自动化查库排障长什么样",
+  walkthrough_intro: "同一套无头二进制覆盖 PostgreSQL、MySQL、Oracle、SQLite、DuckDB、ClickHouse、MariaDB、TiDB、OceanBase、CockroachDB、openGauss、KingbaseES，以及 MongoDB、Redis、Neo4j 与 Elasticsearch。",
+  walkthrough_checkpoints: ZH_AI_CHECKPOINTS,
+  walkthrough_terminal_bar: "无头 Agent 会话 · 桌面端已关闭",
+  walkthrough_terminal_note: "管道与 Agent 子进程自动输出单行紧凑纯 JSON（schema: 1，无 ANSI 转义码）；交互终端自动缩进并语法高亮。审计日志绝不记录原始 SQL 文本与绑定参数值。",
+  setup_heading: "按场景二选一：SKILL.md + CLI 或常驻 stdio MCP",
+  setup_intro: "两条路径运行在同一个已签名二进制中，共享完全一致的系统钥匙串 HMAC 凭证、双重只读拦截与生产库物理隐身。",
+  cli_path_badge: "适合终端型 Agent 与自动化脚本",
+  cli_path_title: "SKILL.md + 无头 dataomni CLI",
+  cli_path_summary: "无需常驻服务进程。把 SKILL.md 放进 Claude Code、Codex、Antigravity 或 Cursor，AI 立刻掌握全部子命令、命名参数绑定与退出码约定。",
+  cli_path_bullets: &[
+    "一套命令覆盖关系型 SQL、MongoDB、Redis、Neo4j、ES、跨库 Schema Diff、DuckDB 画像、离线 CSV/Parquet 与逻辑备份。",
+    "推荐由本机二进制直接导出（dataomni guide）保持版本同步，也可直接从 https://dataomni.dev/SKILL.md 拉取。",
+    "退出码 0–4 语义确定：语法/查库错（1）、未授权或参数错（2）、只读闸门拦截（3，AI 立即停止）、网络或钥匙串待放行（4）。",
+  ],
+  cli_install_label: "为终端 AI Agent 安装 SKILL.md",
+  cli_install_tabs: ZH_AI_INSTALL_TABS,
+  cli_path_skill_link: "查看原始 SKILL.md",
+  cli_path_docs_link: "阅读完整 CLI 参考文档",
+  mcp_path_badge: "适合 SSH 跳板机高频调用与无 Shell 客户端",
+  mcp_path_title: "常驻 stdio MCP（dataomni mcp）",
+  mcp_path_summary: "标准 JSON-RPC 2.0 stdio 服务，即插即用接入 Claude Code、Codex、Cursor、Windsurf、Copilot、Gemini CLI、Zed 与 Claude Desktop。",
+  mcp_path_bullets: &[
+    "整次会话复用同一条持久化 SSH 隧道，避免高频 CLI 建连触发跳板机 MaxStartups / PerSourcePenalties 限流。",
+    "暴露 13 个声明 readOnlyHint: true 的只读工具（connections、dictionary、schema、ddl、query、explain、profile、diff、test、mongo、redis、neo4j、es）。",
+    "刻意剔除 export、backup 与 csv-preview，杜绝无 Shell 权限的客户端借道读写宿主机本地文件。",
+  ],
+  mcp_path_bar: "一键注册 dataomni mcp",
+  mcp_path_docs_link: "阅读完整 MCP 配置指南",
+  safety_heading: "靠架构硬边界兜底，而不是靠提示词祈祷",
+  safety_intro: "为什么用 DataOmni 做本机只读凭据保险库，比把数据库连接串贴进 .env 或第三方 MCP 安全得多。",
+  safety_col_dimension: "安全边界",
+  safety_col_traditional: "明文贴进 .env / 第三方 MCP",
+  safety_col_dataomni: "DataOmni 无头安全底座（CLI + MCP）",
+  safety_rows: ZH_AI_COMPARE_ROWS,
+  safety_footnote: "坦诚说明边界：由于 SQL Server 缺乏会话级 READ ONLY 事务兜底，当前版本刻意不在 CLI / MCP 开放 SQL Server 连接。纵深防御建议同时在服务端使用最小权限只读数据库账号。",
+  cta_heading: "三分钟让 AI 编程助手安全接入你的测试库",
+  cta_body: "MIT 开源免费，macOS 已签名公证，提供 Windows 与 Linux 安装包。配好一次测试库即可关掉桌面端，把 SKILL.md 或 stdio MCP 交给你的 AI 工具。",
+};
+
+pub fn ai_workflow_copy(locale: Locale) -> &'static AiWorkflowCopy {
+  match locale {
+    Locale::En => &EN_AI_WORKFLOW,
+    Locale::Zh => &ZH_AI_WORKFLOW,
+  }
+}
