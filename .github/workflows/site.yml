@@ -110,3 +110,58 @@ jobs:
             --branch main \
             --commit-hash "${GITHUB_SHA}" \
             --commit-dirty=true
+
+      - name: Notify IndexNow search engines
+        if: github.repository == 'dataomni-rs/DataOmni'
+        continue-on-error: true
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import re
+          import time
+          import urllib.error
+          import urllib.request
+          from pathlib import Path
+
+          dist = Path("site/dist")
+          key_files = [
+            p for p in dist.glob("*.txt")
+            if re.fullmatch(r"[0-9a-f]{32}", p.stem)
+          ]
+          if len(key_files) != 1:
+            print(f"::warning::Expected 1 IndexNow key file in site/dist, found {len(key_files)}; skipping.")
+            raise SystemExit(0)
+
+          key = key_files[0].read_text(encoding="utf-8").strip()
+          sitemap_xml = (dist / "sitemap.xml").read_text(encoding="utf-8")
+          urls = re.findall(r"<loc>(https://dataomni\.dev/[^<]*)</loc>", sitemap_xml)
+          if not urls:
+            print("::warning::No URLs found in site/dist/sitemap.xml; skipping IndexNow ping.")
+            raise SystemExit(0)
+
+          # Brief wait for Cloudflare Pages edge propagation before IndexNow verifies the key file
+          time.sleep(10)
+
+          payload = json.dumps({
+            "host": "dataomni.dev",
+            "key": key,
+            "keyLocation": f"https://dataomni.dev/{key}.txt",
+            "urlList": urls,
+          }).encode("utf-8")
+
+          req = urllib.request.Request(
+            "https://api.indexnow.org/indexnow",
+            data=payload,
+            headers={"Content-Type": "application/json; charset=utf-8"},
+            method="POST",
+          )
+          try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+              print(f"IndexNow accepted {len(urls)} URLs (HTTP {resp.status})")
+          except urllib.error.HTTPError as err:
+            body = err.read().decode("utf-8", errors="replace")
+            print(f"::warning::IndexNow returned HTTP {err.code}: {body[:200]}")
+          except Exception as err:
+            print(f"::warning::IndexNow notification failed: {err}")
+          PY

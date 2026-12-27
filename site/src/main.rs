@@ -5,9 +5,9 @@ mod render;
 use content::{Locale, EN_COPY, ZH_COPY};
 use docs::{doc_page, DocBlock, ALL_DOC_SLUGS};
 use render::{
-  render_ai_workflow_page, render_doc_page, render_docs_hub_redirect, render_llms_full_txt,
-  render_llms_txt, render_not_found, render_page, render_robots_txt, render_sitemap_xml,
-  AssetVersions, INDEXNOW_KEY, ROBOTS_INDEX_DIRECTIVE,
+  render_ai_workflow_page, render_cloudflare_headers, render_cloudflare_redirects, render_doc_page,
+  render_docs_hub_redirect, render_llms_full_txt, render_llms_txt, render_not_found, render_page,
+  render_robots_txt, render_sitemap_xml, AssetVersions, INDEXNOW_KEY, ROBOTS_INDEX_DIRECTIVE,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -16,6 +16,7 @@ use std::process::ExitCode;
 const CUSTOM_DOMAIN: &str = "dataomni.dev\n";
 const RELEASE_VERSION_ENV: &str = "DATAOMNI_SITE_RELEASE_VERSION";
 const RELEASED_AT_ENV: &str = "DATAOMNI_SITE_RELEASED_AT";
+const SITE_UPDATED_AT_ENV: &str = "DATAOMNI_SITE_UPDATED_AT";
 
 fn extract_json_string_field<'a>(config_text: &'a str, field_name: &str) -> Option<&'a str> {
   let quoted_key = format!("\"{field_name}\"");
@@ -118,6 +119,29 @@ fn resolve_released_at(repo_root: &Path, env_override: Option<&str>) -> Result<S
   let release_json = fs::read_to_string(&release_path)
     .map_err(|err| format!("failed to read {}: {err}", release_path.display()))?;
   extract_released_at(&release_json)
+}
+
+fn resolve_site_updated_at(
+  repo_root: &Path,
+  env_override: Option<&str>,
+  released_at: &str,
+) -> Result<String, String> {
+  let candidate = if let Some(raw) = env_override.map(str::trim).filter(|value| !value.is_empty()) {
+    parse_iso_date(raw)?
+  } else {
+    let release_path = repo_root.join("site/release.json");
+    let release_json = fs::read_to_string(&release_path)
+      .map_err(|err| format!("failed to read {}: {err}", release_path.display()))?;
+    match extract_json_string_field(&release_json, "site_updated_at") {
+      Some(raw) => parse_iso_date(raw)?,
+      None => released_at.to_string(),
+    }
+  };
+  if candidate.as_str() < released_at {
+    Ok(released_at.to_string())
+  } else {
+    Ok(candidate)
+  }
 }
 
 fn content_fingerprint(bytes: &[u8]) -> String {
@@ -260,6 +284,46 @@ pub fn verify_html_invariants(page_name: &str, html: &str, out_dir: &Path) -> Re
         "{page_name}: meta description length {desc_chars} outside SERP-safe 70..=165 chars"
       ));
     }
+
+    // Verify chronological integrity across every JSON-LD node: dateModified must never predate datePublished
+    if let Some(ld_start) = html.find("<script type=\"application/ld+json\">") {
+      let after_ld = &html[ld_start + "<script type=\"application/ld+json\">".len()..];
+      let Some(ld_end) = after_ld.find("</script>") else {
+        return Err(format!("{page_name}: unclosed application/ld+json script"));
+      };
+      let json_ld = &after_ld[..ld_end];
+      let pub_key = "\"datePublished\":\"";
+      let mod_key = "\"dateModified\":\"";
+      let mut scan = json_ld;
+      while let Some(pub_pos) = scan.find(pub_key) {
+        let after_pub = &scan[pub_pos + pub_key.len()..];
+        let Some(pub_end) = after_pub.find('"') else {
+          return Err(format!("{page_name}: unclosed JSON-LD datePublished"));
+        };
+        let date_published = &after_pub[..pub_end];
+        if !is_iso_date(date_published) {
+          return Err(format!("{page_name}: invalid JSON-LD datePublished `{date_published}`"));
+        }
+        let remainder = &after_pub[pub_end + 1..];
+        let node_scope = remainder.split("{\"@type\"").next().unwrap_or(remainder);
+        if let Some(mod_pos) = node_scope.find(mod_key) {
+          let after_mod = &node_scope[mod_pos + mod_key.len()..];
+          let Some(mod_end) = after_mod.find('"') else {
+            return Err(format!("{page_name}: unclosed JSON-LD dateModified"));
+          };
+          let date_modified = &after_mod[..mod_end];
+          if !is_iso_date(date_modified) {
+            return Err(format!("{page_name}: invalid JSON-LD dateModified `{date_modified}`"));
+          }
+          if date_modified < date_published {
+            return Err(format!(
+              "{page_name}: JSON-LD dateModified ({date_modified}) must not predate datePublished ({date_published})"
+            ));
+          }
+        }
+        scan = remainder;
+      }
+    }
   }
 
   for attr in [
@@ -385,8 +449,11 @@ pub fn verify_html_invariants(page_name: &str, html: &str, out_dir: &Path) -> Re
 pub fn build_site(repo_root: &Path, out_dir: &Path) -> Result<String, String> {
   let env_override = std::env::var(RELEASE_VERSION_ENV).ok();
   let env_date_override = std::env::var(RELEASED_AT_ENV).ok();
+  let env_site_updated_override = std::env::var(SITE_UPDATED_AT_ENV).ok();
   let version = resolve_release_version(repo_root, env_override.as_deref())?;
   let released_at = resolve_released_at(repo_root, env_date_override.as_deref())?;
+  let site_updated_at =
+    resolve_site_updated_at(repo_root, env_site_updated_override.as_deref(), &released_at)?;
 
   if out_dir.exists() {
     fs::remove_dir_all(out_dir)
@@ -408,6 +475,8 @@ pub fn build_site(repo_root: &Path, out_dir: &Path) -> Result<String, String> {
   copy_checked(&site_dir.join("assets/favicon-96.png"), &out_dir.join("assets/favicon-96.png"))?;
   copy_checked(&site_dir.join("assets/og-en.png"), &out_dir.join("assets/og-en.png"))?;
   copy_checked(&site_dir.join("assets/og-zh.png"), &out_dir.join("assets/og-zh.png"))?;
+  copy_checked(&site_dir.join("assets/og-ai-en.png"), &out_dir.join("assets/og-ai-en.png"))?;
+  copy_checked(&site_dir.join("assets/og-ai-zh.png"), &out_dir.join("assets/og-ai-zh.png"))?;
   copy_checked(&repo_root.join("src-tauri/icons/icon.ico"), &out_dir.join("favicon.ico"))?;
   copy_checked(
     &repo_root.join("src-tauri/icons/128x128@2x.png"),
@@ -446,9 +515,9 @@ pub fn build_site(repo_root: &Path, out_dir: &Path) -> Result<String, String> {
     .map_err(|err| format!("render EN failed: {err}"))?;
   let zh_html = render_page(&ZH_COPY, &version, &released_at, &asset_versions)
     .map_err(|err| format!("render ZH failed: {err}"))?;
-  let en_ai_html = render_ai_workflow_page(Locale::En, &version, &released_at, &asset_versions)
+  let en_ai_html = render_ai_workflow_page(Locale::En, &version, &site_updated_at, &asset_versions)
     .map_err(|err| format!("render EN ai-workflow failed: {err}"))?;
-  let zh_ai_html = render_ai_workflow_page(Locale::Zh, &version, &released_at, &asset_versions)
+  let zh_ai_html = render_ai_workflow_page(Locale::Zh, &version, &site_updated_at, &asset_versions)
     .map_err(|err| format!("render ZH ai-workflow failed: {err}"))?;
   let not_found_html = render_not_found(&asset_versions);
   let en_docs_hub_html = render_docs_hub_redirect(Locale::En, &asset_versions);
@@ -462,8 +531,9 @@ pub fn build_site(repo_root: &Path, out_dir: &Path) -> Result<String, String> {
   for slug in ALL_DOC_SLUGS {
     for locale in [Locale::En, Locale::Zh] {
       let rel = slug.output_rel_html(locale);
-      let html = render_doc_page(doc_page(*slug, locale), &version, &released_at, &asset_versions)
-        .map_err(|err| format!("render {rel} failed: {err}"))?;
+      let html =
+        render_doc_page(doc_page(*slug, locale), &version, &site_updated_at, &asset_versions)
+          .map_err(|err| format!("render {rel} failed: {err}"))?;
       write_checked(&out_dir.join(rel), &html)?;
       generated_docs.push((rel, html));
     }
@@ -478,8 +548,10 @@ pub fn build_site(repo_root: &Path, out_dir: &Path) -> Result<String, String> {
   write_checked(&out_dir.join("404.html"), &not_found_html)?;
   write_checked(&out_dir.join("CNAME"), CUSTOM_DOMAIN)?;
   write_checked(&out_dir.join(".nojekyll"), "")?;
+  write_checked(&out_dir.join("_headers"), &render_cloudflare_headers())?;
+  write_checked(&out_dir.join("_redirects"), &render_cloudflare_redirects())?;
   write_checked(&out_dir.join("robots.txt"), &render_robots_txt())?;
-  write_checked(&out_dir.join("sitemap.xml"), &render_sitemap_xml(&released_at))?;
+  write_checked(&out_dir.join("sitemap.xml"), &render_sitemap_xml(&site_updated_at))?;
   write_checked(&out_dir.join("llms.txt"), &llms_txt)?;
   write_checked(&out_dir.join("llms-full.txt"), &llms_full_txt)?;
   copy_checked(&repo_root.join("src-tauri/src/cli/guide.md"), &out_dir.join("SKILL.md"))?;
@@ -530,7 +602,7 @@ fn main() -> ExitCode {
 mod tests {
   use super::*;
   use crate::docs::CodeLang;
-  use crate::render::{escape_html, highlight_code};
+  use crate::render::{escape_html, highlight_code, CF_PAGES_HOST};
 
   #[test]
   fn parses_stable_release_version_and_rejects_prereleases_or_malformed_values() {
@@ -588,9 +660,19 @@ mod tests {
     let temp_dir = std::env::temp_dir().join(format!("dataomni-site-test-{}", std::process::id()));
     let version = build_site(&repo_root, &temp_dir).unwrap();
     let released_at = resolve_released_at(&repo_root, None).unwrap();
+    let site_updated_at = resolve_site_updated_at(&repo_root, None, &released_at).unwrap();
 
     assert_eq!(fs::read_to_string(temp_dir.join("CNAME")).unwrap(), "dataomni.dev\n");
     assert!(temp_dir.join(".nojekyll").is_file());
+    let cf_headers = fs::read_to_string(temp_dir.join("_headers")).unwrap();
+    assert!(cf_headers.contains(&format!("https://{CF_PAGES_HOST}/*")));
+    assert!(cf_headers.contains("X-Robots-Tag: noindex"));
+    assert!(!cf_headers.contains("dataomni.dev"));
+    let cf_redirects = fs::read_to_string(temp_dir.join("_redirects")).unwrap();
+    assert!(cf_redirects.contains("/docs /docs/quickstart/ 301"));
+    assert!(cf_redirects.contains("/docs/ /docs/quickstart/ 301"));
+    assert!(cf_redirects.contains("/zh/docs /zh/docs/quickstart/ 301"));
+    assert!(cf_redirects.contains("/zh/docs/ /zh/docs/quickstart/ 301"));
     assert!(temp_dir.join("robots.txt").is_file());
     assert!(temp_dir.join("sitemap.xml").is_file());
     assert!(temp_dir.join("llms.txt").is_file());
@@ -605,6 +687,8 @@ mod tests {
     assert!(temp_dir.join("assets/favicon-96.png").is_file());
     assert!(temp_dir.join("assets/og-en.png").is_file());
     assert!(temp_dir.join("assets/og-zh.png").is_file());
+    assert!(temp_dir.join("assets/og-ai-en.png").is_file());
+    assert!(temp_dir.join("assets/og-ai-zh.png").is_file());
 
     let en = fs::read_to_string(temp_dir.join("index.html")).unwrap();
     let zh = fs::read_to_string(temp_dir.join("zh/index.html")).unwrap();
@@ -622,7 +706,7 @@ mod tests {
     assert!(docs_hub_zh.contains("href=\"https://dataomni.dev/zh/docs/quickstart/\""));
     assert!(sitemap.contains("xmlns:xhtml=\"http://www.w3.org/1999/xhtml\""));
     assert!(sitemap.contains("xmlns:image=\"http://www.google.com/schemas/sitemap-image/1.1\""));
-    assert!(sitemap.contains(&format!("<lastmod>{released_at}</lastmod>")));
+    assert!(sitemap.contains(&format!("<lastmod>{site_updated_at}</lastmod>")));
     assert!(!sitemap.contains("<lastmod>2026-11-17</lastmod>"));
     assert!(llms.contains(&format!("`v{version}` ({released_at})")));
     assert!(llms.contains("https://dataomni.dev/llms-full.txt"));
@@ -945,10 +1029,36 @@ mod tests {
       assert!(!html.contains("dataomni cli "), "{rel_html}: stale dataomni cli command");
     }
 
-    // Reverse check: breaking an internal link on /ai-workflow/ must fail verify_html_invariants
+    // Reverse check: breaking an internal link or inverting JSON-LD dates on /ai-workflow/ must fail verify_html_invariants
     let en_ai = fs::read_to_string(temp_dir.join("ai-workflow/index.html")).unwrap();
+    let zh_ai = fs::read_to_string(temp_dir.join("zh/ai-workflow/index.html")).unwrap();
+    assert!(en_ai.contains("https://dataomni.dev/assets/og-ai-en.png"));
+    assert!(zh_ai.contains("https://dataomni.dev/assets/og-ai-zh.png"));
     let broken_link = en_ai.replace("href=\"/docs/cli/\"", "href=\"/docs/nonexistent/\"");
     assert!(verify_html_invariants("ai-workflow/index.html", &broken_link, &temp_dir).is_err());
+    let inverted_dates = en_ai.replace(
+      "\"datePublished\":\"2026-12-27\",\"dateModified\":\"2026-12-27\"",
+      "\"datePublished\":\"2026-12-27\",\"dateModified\":\"2026-12-15\"",
+    );
+    assert_ne!(inverted_dates, en_ai, "expected datePublished/dateModified pair in ai-workflow");
+    assert!(verify_html_invariants("ai-workflow/index.html", &inverted_dates, &temp_dir).is_err());
+
+    // site_updated_at falls back to released_at when omitted and never trails a newer released_at
+    let date_root =
+      std::env::temp_dir().join(format!("dataomni-site-updated-at-{}", std::process::id()));
+    write_checked(
+      &date_root.join("site/release.json"),
+      "{\n  \"version\": \"1.4.1\",\n  \"released_at\": \"2026-12-15\"\n}\n",
+    )
+    .unwrap();
+    assert_eq!(resolve_site_updated_at(&date_root, None, "2026-12-15").unwrap(), "2026-12-15");
+    write_checked(
+      &date_root.join("site/release.json"),
+      "{\n  \"version\": \"1.5.0\",\n  \"released_at\": \"2027-01-10\",\n  \"site_updated_at\": \"2026-12-27\"\n}\n",
+    )
+    .unwrap();
+    assert_eq!(resolve_site_updated_at(&date_root, None, "2027-01-10").unwrap(), "2027-01-10");
+    let _ = fs::remove_dir_all(&date_root);
 
     let _ = fs::remove_dir_all(&temp_dir);
   }
