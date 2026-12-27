@@ -5,6 +5,7 @@ use crate::docs::{doc_page, CalloutTone, CodeLang, DocBlock, DocPage, DocSlug, A
 use std::fmt::Write;
 
 pub const SITE_ORIGIN: &str = "https://dataomni.dev";
+pub const DOWNLOAD_ORIGIN: &str = "https://dl.dataomni.dev";
 pub const REPO_URL: &str = "https://github.com/dataomni-rs/DataOmni";
 pub const TAP_REPO_URL: &str = "https://github.com/dataomni-rs/homebrew-tap";
 pub const INDEXNOW_KEY: &str = "da7a0f91c8e24f5bb3109a6e7d2c84f1";
@@ -46,6 +47,7 @@ fn escape_json_str(input: &str) -> String {
 
 struct ReleaseAssets {
   release_tag_url: String,
+  sha256sums_url: String,
   dmg_url: String,
   exe_url: String,
   msi_url: String,
@@ -55,9 +57,10 @@ struct ReleaseAssets {
 
 impl ReleaseAssets {
   fn for_version(version: &str) -> Self {
-    let base = format!("{REPO_URL}/releases/download/v{version}");
+    let base = format!("{DOWNLOAD_ORIGIN}/releases/v{version}");
     Self {
       release_tag_url: format!("{REPO_URL}/releases/tag/v{version}"),
+      sha256sums_url: format!("{base}/SHA256SUMS.txt"),
       dmg_url: format!("{base}/DataOmni_{version}_aarch64.dmg"),
       exe_url: format!("{base}/DataOmni_{version}_x64-setup.exe"),
       msi_url: format!("{base}/DataOmni_{version}_x64_en-US.msi"),
@@ -435,8 +438,7 @@ pub fn render_page(
   writeln!(html, "              <div class=\"download-primary-row\">")?;
   writeln!(
     html,
-    "                <a id=\"primary-download-btn\" class=\"btn-primary\" href=\"{}\">{} v{}</a>",
-    escape_html(&assets.release_tag_url),
+    "                <a id=\"primary-download-btn\" class=\"btn-primary\" href=\"#install\">{} v{}</a>",
     escape_html(copy.primary_download_default),
     escape_html(version)
   )?;
@@ -1055,6 +1057,16 @@ pub fn render_page(
   writeln!(html, "          </div>")?;
 
   writeln!(html, "        </div>")?;
+  writeln!(
+    html,
+    "        <p class=\"install-footnote\">{}<a href=\"{}\">SHA256SUMS.txt</a>{}<a href=\"{}\" rel=\"noopener\">{}</a>{}</p>",
+    escape_html(copy.install_cdn_prefix),
+    escape_html(&assets.sha256sums_url),
+    escape_html(copy.install_cdn_middle),
+    escape_html(&assets.release_tag_url),
+    escape_html(copy.install_github_mirror_label),
+    escape_html(copy.install_cdn_suffix)
+  )?;
   writeln!(html, "      </div>")?;
   writeln!(html, "    </section>")?;
   writeln!(html, "  </main>")?;
@@ -2412,7 +2424,8 @@ pub fn render_llms_txt(version: &str, released_at: &str) -> Result<String, std::
   writeln!(md)?;
   writeln!(md, "## Direct Release Packages (`v{version}`)")?;
   writeln!(md)?;
-  writeln!(md, "- [Release Notes (`v{version}`)]({})", assets.release_tag_url)?;
+  writeln!(md, "- [Release Notes & GitHub Mirror (`v{version}`)]({})", assets.release_tag_url)?;
+  writeln!(md, "- [SHA-256 Checksums (`SHA256SUMS.txt`)]({})", assets.sha256sums_url)?;
   writeln!(md, "- [macOS Apple Silicon (`.dmg`)]({})", assets.dmg_url)?;
   writeln!(md, "- [Windows Installer (`-setup.exe`)]({})", assets.exe_url)?;
   writeln!(md, "- [Windows Enterprise (`.msi`)]({})", assets.msi_url)?;

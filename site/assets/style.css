@@ -1771,6 +1771,13 @@ details:not([open])::details-content {
   max-width: 84ch;
 }
 
+.install-footnote {
+  margin: 0.95rem 0 0;
+  color: var(--dm-fg-muted);
+  font-size: 0.86rem;
+  line-height: 1.58;
+}
+
 /* Section 5: FAQ List */
 .faq-list {
   display: grid;
