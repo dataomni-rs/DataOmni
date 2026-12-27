@@ -1,6 +1,6 @@
 use crate::content::{
-  ai_workflow_copy, AiLoopStep, AiWorkflowCopy, Locale, PageCopy, ServerKind, SupportLevel,
-  TrustIcon, WorkflowStory, EN_AI_WORKFLOW, EN_COPY, ZH_COPY,
+  ai_workflow_copy, AiLoopStep, AiWorkflowCopy, HeroFlowDemo, Locale, PageCopy, ServerKind,
+  SupportLevel, TrustIcon, WorkflowStory, EN_AI_WORKFLOW, EN_COPY, ZH_COPY,
 };
 use crate::docs::{
   doc_page, CalloutTone, CodeLang, CodeTab, DocBlock, DocPage, DocSlug, ALL_DOC_SLUGS,
@@ -14,6 +14,22 @@ pub const TAP_REPO_URL: &str = "https://github.com/dataomni-rs/homebrew-tap";
 pub const INDEXNOW_KEY: &str = "da7a0f91c8e24f5bb3109a6e7d2c84f1";
 pub const ROBOTS_INDEX_DIRECTIVE: &str =
   "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AssetVersions {
+  pub style_css: String,
+  pub site_js: String,
+}
+
+impl AssetVersions {
+  pub fn style_href(&self) -> String {
+    format!("/assets/style.css?v={}", self.style_css)
+  }
+
+  pub fn script_href(&self) -> String {
+    format!("/assets/site.js?v={}", self.site_js)
+  }
+}
 
 pub fn escape_html(input: &str) -> String {
   let mut out = String::with_capacity(input.len());
@@ -442,6 +458,7 @@ pub fn render_page(
   copy: &PageCopy,
   version: &str,
   released_at: &str,
+  asset_versions: &AssetVersions,
 ) -> Result<String, std::fmt::Error> {
   let assets = ReleaseAssets::for_version(version);
   let canonical_url = format!("{SITE_ORIGIN}{}", copy.locale.canonical_path());
@@ -540,7 +557,7 @@ pub fn render_page(
     "    try {{ const s = localStorage.getItem('dataomni-site-theme'); const d = s ? s === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches; if (d) document.documentElement.setAttribute('data-theme', 'dark'); }} catch {{}}"
   )?;
   writeln!(html, "  </script>")?;
-  writeln!(html, "  <link rel=\"stylesheet\" href=\"/assets/style.css\">")?;
+  writeln!(html, "  <link rel=\"stylesheet\" href=\"{}\">", asset_versions.style_href())?;
   writeln!(html, "</head>")?;
   writeln!(html, "<body>")?;
   writeln!(
@@ -675,23 +692,25 @@ pub fn render_page(
   writeln!(html, "            </div>")?;
   writeln!(html, "          </div>")?;
 
-  writeln!(html, "          <dl class=\"trust-grid\">")?;
+  render_hero_flow_stage(&mut html, copy.hero_flow, ai_workflow_path, true)?;
+  writeln!(html, "        </div>")?;
+
+  writeln!(html, "        <dl class=\"trust-grid\">")?;
   for (index, fact) in copy.trust_facts.iter().enumerate() {
     let delay_ms = (index as i32) * -2100;
-    writeln!(html, "            <div class=\"trust-item\" style=\"--beam-delay: {delay_ms}ms\">")?;
-    writeln!(html, "              <div class=\"trust-head\">")?;
+    writeln!(html, "          <div class=\"trust-item\" style=\"--beam-delay: {delay_ms}ms\">")?;
+    writeln!(html, "            <div class=\"trust-head\">")?;
     writeln!(
       html,
-      "                <span class=\"trust-icon\" aria-hidden=\"true\">{}</span>",
+      "              <span class=\"trust-icon\" aria-hidden=\"true\">{}</span>",
       trust_icon_svg(fact.icon)
     )?;
-    writeln!(html, "                <dt>{}</dt>", escape_html(fact.label))?;
-    writeln!(html, "              </div>")?;
-    writeln!(html, "              <dd>{}</dd>", escape_html(fact.detail))?;
+    writeln!(html, "              <dt>{}</dt>", escape_html(fact.label))?;
     writeln!(html, "            </div>")?;
+    writeln!(html, "            <dd>{}</dd>", escape_html(fact.detail))?;
+    writeln!(html, "          </div>")?;
   }
-  writeln!(html, "          </dl>")?;
-  writeln!(html, "        </div>")?;
+  writeln!(html, "        </dl>")?;
 
   // Interactive Workbench Stage directly in Hero
   writeln!(html, "        <div class=\"workbench-frame\">")?;
@@ -1260,7 +1279,7 @@ pub fn render_page(
   // Footer
   render_footer(&mut html, copy, copy.locale.alternate_path())?;
 
-  writeln!(html, "  <script src=\"/assets/site.js\" defer></script>")?;
+  writeln!(html, "  <script src=\"{}\" defer></script>", asset_versions.script_href())?;
   writeln!(html, "</body>")?;
   writeln!(html, "</html>")?;
 
@@ -1849,6 +1868,7 @@ pub fn render_doc_page(
   page: &DocPage,
   version: &str,
   released_at: &str,
+  asset_versions: &AssetVersions,
 ) -> Result<String, std::fmt::Error> {
   let copy = match page.locale {
     Locale::En => &EN_COPY,
@@ -1950,7 +1970,7 @@ pub fn render_doc_page(
     "    try {{ const s = localStorage.getItem('dataomni-site-theme'); const d = s ? s === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches; if (d) document.documentElement.setAttribute('data-theme', 'dark'); }} catch {{}}"
   )?;
   writeln!(html, "  </script>")?;
-  writeln!(html, "  <link rel=\"stylesheet\" href=\"/assets/style.css\">")?;
+  writeln!(html, "  <link rel=\"stylesheet\" href=\"{}\">", asset_versions.style_href())?;
   writeln!(html, "</head>")?;
   writeln!(html, "<body>")?;
   writeln!(
@@ -2390,7 +2410,7 @@ pub fn render_doc_page(
 
   render_footer(&mut html, copy, alternate_path)?;
 
-  writeln!(html, "  <script src=\"/assets/site.js\" defer></script>")?;
+  writeln!(html, "  <script src=\"{}\" defer></script>", asset_versions.script_href())?;
   writeln!(html, "</body>")?;
   writeln!(html, "</html>")?;
   Ok(html)
@@ -2461,6 +2481,7 @@ pub fn render_ai_workflow_page(
   locale: Locale,
   version: &str,
   released_at: &str,
+  asset_versions: &AssetVersions,
 ) -> Result<String, std::fmt::Error> {
   let copy = match locale {
     Locale::En => &EN_COPY,
@@ -2577,7 +2598,7 @@ pub fn render_ai_workflow_page(
     "    try {{ const s = localStorage.getItem('dataomni-site-theme'); const d = s ? s === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches; if (d) document.documentElement.setAttribute('data-theme', 'dark'); }} catch {{}}"
   )?;
   writeln!(html, "  </script>")?;
-  writeln!(html, "  <link rel=\"stylesheet\" href=\"/assets/style.css\">")?;
+  writeln!(html, "  <link rel=\"stylesheet\" href=\"{}\">", asset_versions.style_href())?;
   writeln!(html, "</head>")?;
   writeln!(html, "<body>")?;
   writeln!(
@@ -2666,31 +2687,36 @@ pub fn render_ai_workflow_page(
     escape_html(page.breadcrumb_current)
   )?;
   writeln!(html, "        </nav>")?;
-  writeln!(html, "        <p class=\"ai-eyebrow\">{}</p>", escape_html(page.eyebrow))?;
-  writeln!(html, "        <h1 class=\"ai-hero-title\">{}</h1>", escape_html(page.hero_title))?;
-  writeln!(html, "        <p class=\"ai-hero-lead\">{}</p>", escape_html(page.hero_lead))?;
-  writeln!(html, "        <div class=\"ai-hero-actions\">")?;
+  writeln!(html, "        <div class=\"ai-hero-grid\">")?;
+  writeln!(html, "          <div class=\"ai-hero-copy\">")?;
+  writeln!(html, "            <p class=\"ai-eyebrow\">{}</p>", escape_html(page.eyebrow))?;
+  writeln!(html, "            <h1 class=\"ai-hero-title\">{}</h1>", escape_html(page.hero_title))?;
+  writeln!(html, "            <p class=\"ai-hero-lead\">{}</p>", escape_html(page.hero_lead))?;
+  writeln!(html, "            <div class=\"ai-hero-actions\">")?;
   writeln!(
     html,
-    "          <a class=\"btn-primary\" href=\"{install_href}\">{} v{}</a>",
+    "              <a class=\"btn-primary\" href=\"{install_href}\">{} v{}</a>",
     escape_html(page.primary_cta_prefix),
     escape_html(version)
   )?;
   writeln!(
     html,
-    "          <a class=\"btn-secondary\" href=\"/SKILL.md\">{}</a>",
+    "              <a class=\"btn-secondary\" href=\"/SKILL.md\">{}</a>",
     escape_html(page.skill_cta)
   )?;
   writeln!(
     html,
-    "          <a class=\"workflow-action-link\" href=\"{cli_path}\">{}</a>",
+    "              <a class=\"workflow-action-link\" href=\"{cli_path}\">{}</a>",
     escape_html(page.cli_docs_cta)
   )?;
   writeln!(
     html,
-    "          <a class=\"workflow-action-link\" href=\"{mcp_path}\">{}</a>",
+    "              <a class=\"workflow-action-link\" href=\"{mcp_path}\">{}</a>",
     escape_html(page.mcp_docs_cta)
   )?;
+  writeln!(html, "            </div>")?;
+  writeln!(html, "          </div>")?;
+  render_hero_flow_stage(&mut html, copy.hero_flow, canonical_path, false)?;
   writeln!(html, "        </div>")?;
 
   // Section 1: 3-Step Closed Loop right inside first fold
@@ -2932,10 +2958,261 @@ pub fn render_ai_workflow_page(
 
   render_footer(&mut html, copy, alternate_path)?;
 
-  writeln!(html, "  <script src=\"/assets/site.js\" defer></script>")?;
+  writeln!(html, "  <script src=\"{}\" defer></script>", asset_versions.script_href())?;
   writeln!(html, "</body>")?;
   writeln!(html, "</html>")?;
   Ok(html)
+}
+
+fn render_hero_flow_stage(
+  html: &mut String,
+  demo: &HeroFlowDemo,
+  ai_workflow_path: &str,
+  show_workflow_link: bool,
+) -> Result<(), std::fmt::Error> {
+  writeln!(
+    html,
+    "          <div class=\"hero-flow-stage\" data-ai-flow-demo data-phase=\"query\" role=\"region\" aria-label=\"{}\">",
+    escape_html(demo.aria_label)
+  )?;
+  writeln!(html, "            <div class=\"hero-flow-bar\">")?;
+  writeln!(
+    html,
+    "              <span class=\"panel-bar-title\"><span class=\"win-dots\" aria-hidden=\"true\"><i></i><i></i><i></i></span><span>{}</span></span>",
+    escape_html(demo.bar_title)
+  )?;
+  writeln!(html, "              <div class=\"hero-flow-bar-actions\">")?;
+  writeln!(html, "                <span class=\"badge-danger\">PROD HIDDEN</span>")?;
+  writeln!(
+    html,
+    "                <button class=\"flow-toggle-btn\" type=\"button\" data-flow-toggle data-label-pause=\"{}\" data-label-play=\"{}\">{}</button>",
+    escape_html(demo.pause_label),
+    escape_html(demo.play_label),
+    escape_html(demo.pause_label)
+  )?;
+  writeln!(html, "              </div>")?;
+  writeln!(html, "            </div>")?;
+
+  writeln!(
+    html,
+    "            <div class=\"hero-flow-steps\" role=\"group\" aria-label=\"{}\">",
+    escape_html(demo.aria_label)
+  )?;
+  for (phase, label, active) in [
+    ("setup", demo.step_setup_label, false),
+    ("closed", demo.step_closed_label, false),
+    ("query", demo.step_query_label, true),
+  ] {
+    writeln!(
+      html,
+      "              <button class=\"flow-step-btn\" type=\"button\" data-flow-step=\"{phase}\" aria-pressed=\"{active}\">{}</button>",
+      escape_html(label)
+    )?;
+  }
+  writeln!(html, "            </div>")?;
+
+  writeln!(html, "            <div class=\"hero-flow-canvas\">")?;
+  writeln!(
+    html,
+    "              <svg class=\"flow-svg\" viewBox=\"0 0 480 192\" role=\"img\" aria-label=\"{}\">",
+    escape_html(demo.svg_aria_label)
+  )?;
+  writeln!(html, "                <defs>")?;
+  writeln!(html, "                  <pattern id=\"flow-grid\" width=\"16\" height=\"16\" patternUnits=\"userSpaceOnUse\">")?;
+  writeln!(
+    html,
+    "                    <circle cx=\"1\" cy=\"1\" r=\"0.85\" fill=\"rgba(148,163,184,0.16)\"/>"
+  )?;
+  writeln!(html, "                  </pattern>")?;
+  writeln!(html, "                </defs>")?;
+  writeln!(html, "                <rect width=\"480\" height=\"192\" fill=\"url(#flow-grid)\"/>")?;
+
+  writeln!(html, "                <g class=\"flow-edge flow-edge-gui\" fill=\"none\">")?;
+  writeln!(
+    html,
+    "                  <path class=\"flow-wire\" d=\"M 146 46 C 160 46, 160 74, 176 74\"/>"
+  )?;
+  writeln!(
+    html,
+    "                  <path class=\"flow-pulse\" d=\"M 146 46 C 160 46, 160 74, 176 74\"/>"
+  )?;
+  writeln!(html, "                </g>")?;
+
+  writeln!(html, "                <g class=\"flow-edge flow-edge-agent\" fill=\"none\">")?;
+  writeln!(
+    html,
+    "                  <path class=\"flow-wire\" d=\"M 146 144 C 160 144, 160 118, 176 118\"/>"
+  )?;
+  writeln!(
+    html,
+    "                  <path class=\"flow-pulse\" d=\"M 146 144 C 160 144, 160 118, 176 118\"/>"
+  )?;
+  writeln!(html, "                </g>")?;
+
+  writeln!(html, "                <g class=\"flow-edge flow-edge-dev\" fill=\"none\">")?;
+  writeln!(
+    html,
+    "                  <path class=\"flow-wire\" d=\"M 304 74 C 320 74, 320 46, 338 46\"/>"
+  )?;
+  writeln!(
+    html,
+    "                  <path class=\"flow-pulse\" d=\"M 304 74 C 320 74, 320 46, 338 46\"/>"
+  )?;
+  writeln!(html, "                </g>")?;
+
+  writeln!(html, "                <g class=\"flow-edge flow-edge-prod\" fill=\"none\">")?;
+  writeln!(
+    html,
+    "                  <path class=\"flow-wire flow-wire-blocked\" d=\"M 304 118 C 315 118, 317 144, 338 144\"/>"
+  )?;
+  writeln!(
+    html,
+    "                  <circle class=\"flow-shield-ring\" cx=\"321\" cy=\"131\" r=\"10.5\"/>"
+  )?;
+  writeln!(html, "                  <path class=\"flow-shield-x\" d=\"M 317.5 127.5 L 324.5 134.5 M 324.5 127.5 L 317.5 134.5\"/>")?;
+  writeln!(html, "                  <text class=\"flow-shield-code\" x=\"321\" y=\"153\" text-anchor=\"middle\">EXIT 3</text>")?;
+  writeln!(html, "                </g>")?;
+
+  writeln!(html, "                <g class=\"flow-node flow-node-gui\">")?;
+  writeln!(html, "                  <rect class=\"flow-card\" x=\"10\" y=\"16\" width=\"136\" height=\"60\" rx=\"9\"/>")?;
+  writeln!(
+    html,
+    "                  <circle class=\"flow-dot flow-dot-gui\" cx=\"134\" cy=\"29\" r=\"3.5\"/>"
+  )?;
+  writeln!(
+    html,
+    "                  <text class=\"flow-title\" x=\"20\" y=\"38\">{}</text>",
+    escape_html(demo.node_gui_title)
+  )?;
+  writeln!(
+    html,
+    "                  <text class=\"flow-sub flow-gui-sub-setup\" x=\"20\" y=\"57\">{}</text>",
+    escape_html(demo.node_gui_setup)
+  )?;
+  writeln!(
+    html,
+    "                  <text class=\"flow-sub flow-gui-sub-closed\" x=\"20\" y=\"57\">{}</text>",
+    escape_html(demo.node_gui_closed)
+  )?;
+  writeln!(html, "                </g>")?;
+
+  writeln!(html, "                <g class=\"flow-node flow-node-agent\">")?;
+  writeln!(html, "                  <rect class=\"flow-card\" x=\"10\" y=\"114\" width=\"136\" height=\"60\" rx=\"9\"/>")?;
+  writeln!(
+    html,
+    "                  <circle class=\"flow-dot flow-dot-agent\" cx=\"134\" cy=\"127\" r=\"3.5\"/>"
+  )?;
+  writeln!(
+    html,
+    "                  <text class=\"flow-title\" x=\"20\" y=\"136\">{}</text>",
+    escape_html(demo.node_agent_title)
+  )?;
+  writeln!(
+    html,
+    "                  <text class=\"flow-sub\" x=\"20\" y=\"155\">{}</text>",
+    escape_html(demo.node_agent_sub)
+  )?;
+  writeln!(html, "                </g>")?;
+
+  writeln!(html, "                <g class=\"flow-node flow-node-core\">")?;
+  writeln!(html, "                  <rect class=\"flow-card flow-card-core\" x=\"176\" y=\"42\" width=\"128\" height=\"108\" rx=\"10\"/>")?;
+  writeln!(html, "                  <rect class=\"flow-chip flow-chip-key\" x=\"186\" y=\"51\" width=\"108\" height=\"18\" rx=\"4\"/>")?;
+  writeln!(
+    html,
+    "                  <text class=\"flow-chip-text flow-chip-key-text\" x=\"240\" y=\"63\" text-anchor=\"middle\">{}</text>",
+    escape_html(demo.node_core_top)
+  )?;
+  writeln!(html, "                  <text class=\"flow-core-main\" x=\"240\" y=\"93\" text-anchor=\"middle\">dataomni</text>")?;
+  writeln!(
+    html,
+    "                  <text class=\"flow-sub\" x=\"240\" y=\"109\" text-anchor=\"middle\">{}</text>",
+    escape_html(demo.node_core_sub)
+  )?;
+  writeln!(html, "                  <rect class=\"flow-chip flow-chip-gate\" x=\"186\" y=\"122\" width=\"108\" height=\"18\" rx=\"4\"/>")?;
+  writeln!(
+    html,
+    "                  <text class=\"flow-chip-text flow-chip-gate-text\" x=\"240\" y=\"134\" text-anchor=\"middle\">{}</text>",
+    escape_html(demo.node_core_bottom)
+  )?;
+  writeln!(html, "                </g>")?;
+
+  writeln!(html, "                <g class=\"flow-node flow-node-dev\">")?;
+  writeln!(html, "                  <rect class=\"flow-card\" x=\"338\" y=\"16\" width=\"132\" height=\"60\" rx=\"9\"/>")?;
+  writeln!(
+    html,
+    "                  <circle class=\"flow-dot flow-dot-dev\" cx=\"458\" cy=\"29\" r=\"3.5\"/>"
+  )?;
+  writeln!(
+    html,
+    "                  <text class=\"flow-title flow-mono\" x=\"349\" y=\"38\">shop_dev</text>"
+  )?;
+  writeln!(
+    html,
+    "                  <text class=\"flow-sub flow-sub-dev\" x=\"349\" y=\"57\">{}</text>",
+    escape_html(demo.node_dev_sub)
+  )?;
+  writeln!(html, "                </g>")?;
+
+  writeln!(html, "                <g class=\"flow-node flow-node-prod\">")?;
+  writeln!(html, "                  <rect class=\"flow-card flow-card-prod\" x=\"338\" y=\"114\" width=\"132\" height=\"60\" rx=\"9\"/>")?;
+  writeln!(
+    html,
+    "                  <circle class=\"flow-dot flow-dot-prod\" cx=\"458\" cy=\"127\" r=\"3.5\"/>"
+  )?;
+  writeln!(
+    html,
+    "                  <text class=\"flow-title flow-mono\" x=\"349\" y=\"136\">shop_prod</text>"
+  )?;
+  writeln!(
+    html,
+    "                  <text class=\"flow-sub flow-sub-prod\" x=\"349\" y=\"155\">{}</text>",
+    escape_html(demo.node_prod_sub)
+  )?;
+  writeln!(html, "                </g>")?;
+
+  writeln!(html, "              </svg>")?;
+  writeln!(html, "            </div>")?;
+
+  writeln!(html, "            <div class=\"hero-flow-console\">")?;
+
+  writeln!(
+    html,
+    "              <pre class=\"flow-log-panel\" data-flow-log=\"setup\" aria-hidden=\"true\"><code><span class=\"code-comment\">{}</span>\n<span class=\"code-ok\">{}</span>\n<span class=\"code-error\">{}</span></code></pre>",
+    escape_html(demo.setup_line_comment),
+    escape_html(demo.setup_line_ok),
+    escape_html(demo.setup_line_lock),
+  )?;
+
+  writeln!(
+    html,
+    "              <pre class=\"flow-log-panel\" data-flow-log=\"closed\" aria-hidden=\"true\"><code><span class=\"code-comment\">{}</span>\n<span class=\"tok-prompt\">$</span> <span class=\"tok-cmd\">dataomni</span> <span class=\"tok-type\">guide</span> <span class=\"tok-kw\">&gt;</span> {}\n<span class=\"code-ok\">{}</span></code></pre>",
+    escape_html(demo.closed_line_comment),
+    escape_html(demo.closed_line_cmd.trim_start_matches("dataomni guide > ")),
+    escape_html(demo.closed_line_ok),
+  )?;
+
+  writeln!(
+    html,
+    "              <pre class=\"flow-log-panel is-active\" data-flow-log=\"query\" aria-hidden=\"false\"><code><span class=\"tok-prompt\">$</span> <span class=\"tok-cmd\">dataomni</span> <span class=\"tok-type\">connections</span> <span class=\"code-comment\">{}</span>\n<span class=\"tok-prompt\">$</span> <span class=\"tok-cmd\">dataomni</span> <span class=\"tok-type\">query</span> shop_dev <span class=\"tok-str\">{}</span>\n<span class=\"tok-prompt\">$</span> <span class=\"tok-cmd\">dataomni</span> <span class=\"tok-type\">query</span> shop_dev <span class=\"tok-str\">&quot;DELETE ...&quot;</span> <span class=\"code-error\">{}</span></code></pre>",
+    escape_html(demo.query_line_conn_comment),
+    escape_html(demo.query_line_sql),
+    escape_html(demo.query_line_refused),
+  )?;
+
+  writeln!(html, "            </div>")?;
+
+  writeln!(html, "            <div class=\"hero-flow-foot\">")?;
+  writeln!(html, "              <a href=\"/SKILL.md\">{}</a>", escape_html(demo.foot_skill_link))?;
+  if show_workflow_link {
+    writeln!(
+      html,
+      "              <a href=\"{ai_workflow_path}\">{}</a>",
+      escape_html(demo.foot_workflow_link)
+    )?;
+  }
+  writeln!(html, "            </div>")?;
+  writeln!(html, "          </div>")?;
+  Ok(())
 }
 
 fn render_ai_step_card(html: &mut String, step: &AiLoopStep) -> Result<(), std::fmt::Error> {
@@ -2958,8 +3235,9 @@ fn render_ai_step_card(html: &mut String, step: &AiLoopStep) -> Result<(), std::
   Ok(())
 }
 
-pub fn render_not_found() -> &'static str {
-  "<!DOCTYPE html>\n\
+pub fn render_not_found(asset_versions: &AssetVersions) -> String {
+  format!(
+    "<!DOCTYPE html>\n\
 <html lang=\"en\">\n\
 <head>\n\
   <meta charset=\"utf-8\">\n\
@@ -2969,7 +3247,7 @@ pub fn render_not_found() -> &'static str {
   <link rel=\"icon\" href=\"/favicon.ico\" sizes=\"any\">\n\
   <link rel=\"icon\" type=\"image/png\" sizes=\"96x96\" href=\"/assets/favicon-96.png\">\n\
   <link rel=\"icon\" type=\"image/png\" sizes=\"32x32\" href=\"/assets/favicon-32.png\">\n\
-  <link rel=\"stylesheet\" href=\"/assets/style.css\">\n\
+  <link rel=\"stylesheet\" href=\"{style_href}\">\n\
 </head>\n\
 <body>\n\
   <main class=\"shell hero\">\n\
@@ -2978,10 +3256,12 @@ pub fn render_not_found() -> &'static str {
     <p><a class=\"btn-primary\" href=\"/\">English home</a> <a class=\"btn-secondary\" href=\"/docs/quickstart/\">Documentation</a> <a class=\"btn-secondary\" href=\"/zh/\">中文首页</a></p>\n\
   </main>\n\
 </body>\n\
-</html>\n"
+</html>\n",
+    style_href = asset_versions.style_href(),
+  )
 }
 
-pub fn render_docs_hub_redirect(locale: Locale) -> String {
+pub fn render_docs_hub_redirect(locale: Locale, asset_versions: &AssetVersions) -> String {
   let target_path = DocSlug::Quickstart.path(locale);
   let canonical_url = format!("{SITE_ORIGIN}{target_path}");
   let (title, heading, cta) = match locale {
@@ -3001,7 +3281,7 @@ pub fn render_docs_hub_redirect(locale: Locale) -> String {
   <link rel=\"icon\" href=\"/favicon.ico\" sizes=\"any\">\n\
   <link rel=\"icon\" type=\"image/png\" sizes=\"96x96\" href=\"/assets/favicon-96.png\">\n\
   <link rel=\"icon\" type=\"image/png\" sizes=\"32x32\" href=\"/assets/favicon-32.png\">\n\
-  <link rel=\"stylesheet\" href=\"/assets/style.css\">\n\
+  <link rel=\"stylesheet\" href=\"{style_href}\">\n\
   <script>window.location.replace(\"{target_path}\");</script>\n\
 </head>\n\
 <body>\n\
@@ -3017,6 +3297,7 @@ pub fn render_docs_hub_redirect(locale: Locale) -> String {
     title = escape_html(title),
     heading = escape_html(heading),
     cta = escape_html(cta),
+    style_href = asset_versions.style_href(),
   )
 }
 

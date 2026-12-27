@@ -151,9 +151,13 @@
       const active = tab.getAttribute('data-code-tab') === targetIdx;
       tab.setAttribute('aria-selected', String(active));
       tab.setAttribute('tabindex', active ? '0' : '-1');
-      if (active) {
-        if (moveFocus) tab.focus();
-        tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      if (active && moveFocus) {
+        tab.focus();
+        const list = tab.parentElement;
+        if (list && list.scrollWidth > list.clientWidth) {
+          const targetLeft = tab.offsetLeft - (list.clientWidth - tab.clientWidth) / 2;
+          list.scrollTo({ left: Math.max(0, targetLeft), behavior: 'auto' });
+        }
       }
     });
 
@@ -324,6 +328,101 @@
         // Clipboard API unavailable
       }
     });
+  });
+
+  // Interactive Hero Headless AI Flow Demo (WCAG 2.2.2 pause control + reduced-motion safe)
+  document.querySelectorAll('[data-ai-flow-demo]').forEach((stage) => {
+    const phases = ['setup', 'closed', 'query'];
+    const durations = { setup: 2900, closed: 2900, query: 4300 };
+    const stepBtns = Array.from(stage.querySelectorAll('[data-flow-step]'));
+    const logPanels = Array.from(stage.querySelectorAll('[data-flow-log]'));
+    const toggleBtn = stage.querySelector('[data-flow-toggle]');
+    const prefersReducedMotion =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    let currentPhase = stage.getAttribute('data-phase') || 'query';
+    let paused = prefersReducedMotion;
+    let timerId = 0;
+
+    const syncToggle = () => {
+      if (!toggleBtn) return;
+      const pauseLabel = toggleBtn.getAttribute('data-label-pause') || 'Pause';
+      const playLabel = toggleBtn.getAttribute('data-label-play') || 'Play';
+      toggleBtn.textContent = paused ? playLabel : pauseLabel;
+    };
+
+    const applyPhase = (phase) => {
+      currentPhase = phases.includes(phase) ? phase : 'query';
+      stage.setAttribute('data-phase', currentPhase);
+      stepBtns.forEach((btn) => {
+        btn.setAttribute('aria-pressed', String(btn.getAttribute('data-flow-step') === currentPhase));
+      });
+      logPanels.forEach((panel) => {
+        const active = panel.getAttribute('data-flow-log') === currentPhase;
+        panel.classList.toggle('is-active', active);
+        panel.setAttribute('aria-hidden', String(!active));
+      });
+    };
+
+    const stopTimer = () => {
+      if (timerId) {
+        window.clearTimeout(timerId);
+        timerId = 0;
+      }
+    };
+
+    const scheduleNext = () => {
+      stopTimer();
+      if (paused || document.hidden) return;
+      const waitMs = durations[currentPhase] || 3200;
+      timerId = window.setTimeout(() => {
+        const nextIndex = (phases.indexOf(currentPhase) + 1) % phases.length;
+        applyPhase(phases[nextIndex]);
+        scheduleNext();
+      }, waitMs);
+    };
+
+    const setPaused = (nextPaused) => {
+      paused = nextPaused;
+      stage.classList.toggle('is-paused', paused);
+      syncToggle();
+      if (paused) stopTimer();
+      else scheduleNext();
+    };
+
+    stepBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetPhase = btn.getAttribute('data-flow-step') || 'query';
+        applyPhase(targetPhase);
+        setPaused(true);
+      });
+    });
+
+    if (toggleBtn) {
+      toggleBtn.addEventListener('click', () => {
+        if (paused) {
+          const nextIndex = (phases.indexOf(currentPhase) + 1) % phases.length;
+          applyPhase(phases[nextIndex]);
+          setPaused(false);
+        } else {
+          setPaused(true);
+        }
+      });
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) stopTimer();
+      else if (!paused) scheduleNext();
+    });
+
+    if (prefersReducedMotion) {
+      applyPhase('query');
+      setPaused(true);
+    } else {
+      applyPhase('setup');
+      setPaused(false);
+    }
   });
 
   // Documentation table-of-contents scrollspy (CSS scroll-target-group + IntersectionObserver fallback)
