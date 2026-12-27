@@ -281,7 +281,7 @@ a:hover {
   text-underline-offset: 0.42rem;
 }
 
-.mobile-docs-btn {
+.control-btn.mobile-docs-btn {
   display: none;
 }
 
@@ -884,6 +884,356 @@ a:hover {
 
 .workflow-bullets li::marker {
   color: var(--dm-accent);
+}
+
+/* Compact 3-step headless AI loop inside homepage #agents story */
+.ai-loop-mini {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.55rem;
+  margin: 0 0 1rem;
+  padding: 0;
+  list-style: none;
+  max-inline-size: 62ch;
+}
+
+.ai-loop-mini-item {
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.62rem 0.72rem;
+  background: var(--dm-surface);
+  border: 1px solid var(--dm-line);
+  border-radius: 8px;
+  box-shadow: var(--dm-card-shadow);
+}
+
+.ai-loop-mini-num {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--dm-accent);
+}
+
+.ai-loop-mini-title {
+  font-size: 0.83rem;
+  line-height: 1.3;
+  color: var(--dm-fg);
+}
+
+.ai-loop-mini-badge {
+  margin-block-start: auto;
+  padding-block-start: 0.22rem;
+  font-family: var(--font-mono);
+  font-size: 0.69rem;
+  color: var(--dm-fg-subtle);
+}
+
+.workflow-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem 0.9rem;
+  margin-block-start: 1.05rem;
+}
+
+.workflow-action-primary {
+  font-size: 0.86rem;
+  padding: 0.44rem 0.82rem;
+}
+
+.workflow-action-link {
+  font-size: 0.85rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* Dedicated /ai-workflow/ landing page */
+.ai-hero {
+  padding-block: clamp(1.75rem, 4vw, 2.85rem) clamp(2.2rem, 4.5vw, 3.25rem);
+}
+
+.ai-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  margin: 0 0 0.8rem;
+  padding: 0.2rem 0.62rem;
+  border-radius: 999px;
+  background: var(--dm-accent-soft);
+  border: 1px solid var(--dm-accent-line);
+  color: var(--dm-accent);
+  font-family: var(--font-mono);
+  font-size: 0.73rem;
+  font-weight: 650;
+  letter-spacing: 0.03em;
+}
+
+.ai-hero-title {
+  margin: 0 0 0.85rem;
+  font-size: clamp(1.9rem, 3.4vw, 2.7rem);
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  font-weight: 700;
+  max-inline-size: 28ch;
+  text-wrap: balance;
+}
+
+:lang(zh-CN) .ai-hero-title {
+  max-inline-size: none;
+  line-height: 1.24;
+}
+
+.ai-hero-lead {
+  margin: 0 0 1.35rem;
+  max-inline-size: 70ch;
+  color: var(--dm-fg-muted);
+  font-size: 1.02rem;
+  line-height: 1.64;
+}
+
+.ai-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem 1rem;
+  margin-block-end: clamp(2rem, 4vw, 2.75rem);
+}
+
+.ai-loop-block {
+  padding-block-start: clamp(1.5rem, 3vw, 2rem);
+  border-top: 1px solid var(--dm-line);
+}
+
+.ai-steps-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ai-step-card {
+  min-inline-size: 0;
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+  gap: 0.55rem;
+  padding: 1.1rem 1.2rem;
+  background: var(--dm-surface);
+  border: 1px solid var(--dm-line);
+  border-radius: 10px;
+  box-shadow:
+    inset 0 3px 0 var(--dm-accent),
+    var(--dm-card-shadow);
+}
+
+.ai-step-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.ai-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 1.9rem;
+  padding: 0.14rem 0.48rem;
+  border-radius: 6px;
+  background: var(--dm-accent);
+  color: var(--dm-fg-on-accent);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+.ai-step-badge {
+  padding: 0.12rem 0.48rem;
+  border-radius: 5px;
+  background: var(--dm-surface-sunken);
+  border: 1px solid var(--dm-line);
+  color: var(--dm-fg-muted);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 550;
+}
+
+.ai-step-card h3 {
+  margin: 0;
+  font-size: 1.04rem;
+  line-height: 1.3;
+}
+
+.ai-step-card p {
+  margin: 0;
+  color: var(--dm-fg-muted);
+  font-size: 0.89rem;
+  line-height: 1.58;
+}
+
+.ai-checkpoints {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ai-checkpoint-item {
+  min-inline-size: 0;
+  padding: 0.85rem 1rem;
+  background: var(--dm-surface);
+  border: 1px solid var(--dm-line);
+  border-inline-start: 3px solid var(--dm-accent);
+  border-radius: 8px;
+  box-shadow: var(--dm-card-shadow);
+}
+
+.ai-checkpoint-item h3 {
+  margin: 0 0 0.28rem;
+  font-size: 0.96rem;
+  line-height: 1.32;
+}
+
+.ai-checkpoint-item p {
+  margin: 0;
+  color: var(--dm-fg-muted);
+  font-size: 0.88rem;
+  line-height: 1.56;
+}
+
+.ai-paths-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.15rem;
+  align-items: stretch;
+}
+
+.ai-path-card {
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  padding: 1.25rem 1.3rem;
+  background: var(--dm-surface);
+  border: 1px solid var(--dm-line);
+  border-radius: 12px;
+  box-shadow: var(--dm-card-shadow);
+}
+
+.ai-path-card-cli {
+  box-shadow:
+    inset 0 3px 0 var(--dm-accent),
+    var(--dm-card-shadow);
+}
+
+.ai-path-card-mcp {
+  box-shadow:
+    inset 0 3px 0 var(--dm-workspace-accent),
+    var(--dm-card-shadow);
+}
+
+.ai-path-head {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.ai-path-badge {
+  align-self: flex-start;
+  padding: 0.12rem 0.52rem;
+  border-radius: 5px;
+  background: var(--dm-accent-soft);
+  border: 1px solid var(--dm-accent-line);
+  color: var(--dm-accent);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 650;
+}
+
+.ai-path-badge-mcp {
+  background: var(--dm-workspace-soft);
+  border-color: var(--dm-workspace-line);
+  color: var(--dm-workspace-accent);
+}
+
+.ai-path-card h3 {
+  margin: 0;
+  font-size: 1.12rem;
+  line-height: 1.3;
+}
+
+.ai-path-summary {
+  margin: 0;
+  color: var(--dm-fg-muted);
+  font-size: 0.9rem;
+  line-height: 1.56;
+}
+
+.ai-path-bullets {
+  margin: 0;
+  padding-inline-start: 1.15rem;
+  display: grid;
+  gap: 0.44rem;
+  font-size: 0.87rem;
+  color: var(--dm-fg);
+}
+
+.ai-path-bullets li::marker {
+  color: var(--dm-accent);
+}
+
+.ai-path-card-mcp .ai-path-bullets li::marker {
+  color: var(--dm-workspace-accent);
+}
+
+.ai-path-card .docs-code-panel {
+  margin: 0;
+}
+
+.ai-path-footer {
+  margin-block-start: auto;
+  padding-block-start: 0.35rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem 1.1rem;
+}
+
+.ai-cta-band {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem 1.5rem;
+  padding: clamp(1.25rem, 3vw, 1.85rem);
+  background: var(--dm-surface);
+  border: 1px solid var(--dm-line-strong);
+  border-radius: 12px;
+  box-shadow:
+    inset 0 3px 0 var(--dm-accent),
+    var(--dm-card-shadow);
+}
+
+.ai-cta-band h2 {
+  margin: 0 0 0.35rem;
+  font-size: clamp(1.2rem, 2vw, 1.5rem);
+  line-height: 1.28;
+}
+
+.ai-cta-band p {
+  margin: 0;
+  max-inline-size: 62ch;
+  color: var(--dm-fg-muted);
+  font-size: 0.93rem;
+}
+
+.ai-cta-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
 }
 
 /* Upgraded Spec Panel (Workflow 1) */
@@ -2355,11 +2705,27 @@ details:not([open])::details-content {
   color: var(--dm-accent);
 }
 
+@media (max-width: 1120px) {
+  .topbar-inner {
+    gap: 0.65rem;
+  }
+
+  .topnav {
+    gap: 0.56rem;
+  }
+
+  .topnav a {
+    font-size: 0.81rem;
+  }
+}
+
 @media (max-width: 960px) {
   .hero-top-grid,
   .ecosystem-grid,
   .install-grid,
-  .docs-layout {
+  .docs-layout,
+  .ai-steps-grid,
+  .ai-paths-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -2375,7 +2741,7 @@ details:not([open])::details-content {
     display: none;
   }
 
-  .mobile-docs-btn {
+  .control-btn.mobile-docs-btn {
     display: inline-flex;
   }
 
@@ -2440,6 +2806,10 @@ details:not([open])::details-content {
   .trust-icon {
     width: 1.35rem;
     height: 1.35rem;
+  }
+
+  .ai-loop-mini {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .spec-row {

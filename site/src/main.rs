@@ -5,9 +5,9 @@ mod render;
 use content::{Locale, EN_COPY, ZH_COPY};
 use docs::{doc_page, DocBlock, ALL_DOC_SLUGS};
 use render::{
-  render_doc_page, render_docs_hub_redirect, render_llms_full_txt, render_llms_txt,
-  render_not_found, render_page, render_robots_txt, render_sitemap_xml, INDEXNOW_KEY,
-  ROBOTS_INDEX_DIRECTIVE,
+  render_ai_workflow_page, render_doc_page, render_docs_hub_redirect, render_llms_full_txt,
+  render_llms_txt, render_not_found, render_page, render_robots_txt, render_sitemap_xml,
+  INDEXNOW_KEY, ROBOTS_INDEX_DIRECTIVE,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -410,6 +410,10 @@ pub fn build_site(repo_root: &Path, out_dir: &Path) -> Result<String, String> {
     .map_err(|err| format!("render EN failed: {err}"))?;
   let zh_html = render_page(&ZH_COPY, &version, &released_at)
     .map_err(|err| format!("render ZH failed: {err}"))?;
+  let en_ai_html = render_ai_workflow_page(Locale::En, &version, &released_at)
+    .map_err(|err| format!("render EN ai-workflow failed: {err}"))?;
+  let zh_ai_html = render_ai_workflow_page(Locale::Zh, &version, &released_at)
+    .map_err(|err| format!("render ZH ai-workflow failed: {err}"))?;
   let not_found_html = render_not_found();
   let en_docs_hub_html = render_docs_hub_redirect(Locale::En);
   let zh_docs_hub_html = render_docs_hub_redirect(Locale::Zh);
@@ -431,6 +435,8 @@ pub fn build_site(repo_root: &Path, out_dir: &Path) -> Result<String, String> {
 
   write_checked(&out_dir.join("index.html"), &en_html)?;
   write_checked(&out_dir.join("zh/index.html"), &zh_html)?;
+  write_checked(&out_dir.join("ai-workflow/index.html"), &en_ai_html)?;
+  write_checked(&out_dir.join("zh/ai-workflow/index.html"), &zh_ai_html)?;
   write_checked(&out_dir.join("docs/index.html"), &en_docs_hub_html)?;
   write_checked(&out_dir.join("zh/docs/index.html"), &zh_docs_hub_html)?;
   write_checked(&out_dir.join("404.html"), not_found_html)?;
@@ -445,6 +451,8 @@ pub fn build_site(repo_root: &Path, out_dir: &Path) -> Result<String, String> {
 
   verify_html_invariants("index.html", &en_html, out_dir)?;
   verify_html_invariants("zh/index.html", &zh_html, out_dir)?;
+  verify_html_invariants("ai-workflow/index.html", &en_ai_html, out_dir)?;
+  verify_html_invariants("zh/ai-workflow/index.html", &zh_ai_html, out_dir)?;
   verify_html_invariants("docs/index.html", &en_docs_hub_html, out_dir)?;
   verify_html_invariants("zh/docs/index.html", &zh_docs_hub_html, out_dir)?;
   verify_html_invariants("404.html", not_found_html, out_dir)?;
@@ -636,7 +644,18 @@ mod tests {
       assert!(html.contains("codex mcp add dataomni"));
       assert!(html.contains("gemini mcp add dataomni"));
       assert!(html.contains("mcpServers"));
+      // Headless CLI narrative promoted to Workflow #1 and stale `dataomni cli ` commands replaced
+      assert!(!html.contains("dataomni cli connections"));
+      assert!(!html.contains("dataomni cli query"));
+      assert!(!html.contains("dataomni cli guide"));
+      assert!(html.contains("href=\"/SKILL.md\""));
+      assert!(html.contains("class=\"ai-loop-mini\""));
+      let agents_pos = html.find("id=\"agents\"").unwrap();
+      let guardrails_pos = html.find("id=\"guardrails\"").unwrap();
+      assert!(agents_pos < guardrails_pos, "#agents must be Workflow #1 ahead of #guardrails");
     }
+    assert!(en.contains("href=\"/ai-workflow/\""));
+    assert!(zh.contains("href=\"/zh/ai-workflow/\""));
 
     // Reverse check: stripping max-image-preview:large or adding noindex to indexed page must fail
     let missing_robots =
@@ -828,6 +847,60 @@ mod tests {
     assert!(!llms_full.contains("{VERSION}"));
     assert!(llms_full.contains("```powershell"));
     assert!(llms_full.contains("/usr/bin/dataomni mcp"));
+
+    let _ = fs::remove_dir_all(&temp_dir);
+  }
+
+  #[test]
+  fn builds_bilingual_ai_workflow_landing_pages_and_verifies_invariants() {
+    let repo_root = repo_root_from_manifest().unwrap();
+    let temp_dir =
+      std::env::temp_dir().join(format!("dataomni-site-ai-wf-test-{}", std::process::id()));
+    let _version = build_site(&repo_root, &temp_dir).unwrap();
+
+    let sitemap = fs::read_to_string(temp_dir.join("sitemap.xml")).unwrap();
+    let llms = fs::read_to_string(temp_dir.join("llms.txt")).unwrap();
+    let llms_full = fs::read_to_string(temp_dir.join("llms-full.txt")).unwrap();
+
+    for url in ["https://dataomni.dev/ai-workflow/", "https://dataomni.dev/zh/ai-workflow/"] {
+      assert!(sitemap.contains(&format!("<loc>{url}</loc>")), "sitemap missing {url}");
+      assert!(llms.contains(url), "llms.txt missing {url}");
+    }
+    assert!(llms_full.contains("https://dataomni.dev/ai-workflow/"));
+
+    for (rel_html, alternate_href, expected_doc_href) in [
+      ("ai-workflow/index.html", "/zh/ai-workflow/", "/docs/cli/"),
+      ("zh/ai-workflow/index.html", "/ai-workflow/", "/zh/docs/cli/"),
+    ] {
+      let path = temp_dir.join(rel_html);
+      assert!(path.is_file(), "missing generated page {rel_html}");
+      let html = fs::read_to_string(&path).unwrap();
+      assert!(html.contains("\"@type\":\"Organization\""), "{rel_html}: missing Organization");
+      assert!(html.contains("\"@type\":\"WebSite\""), "{rel_html}: missing WebSite");
+      assert!(html.contains("\"@type\":\"SoftwareApplication\""), "{rel_html}: missing Software");
+      assert!(html.contains("\"@type\":\"BreadcrumbList\""), "{rel_html}: missing BreadcrumbList");
+      assert!(html.contains("\"@type\":\"WebPage\""), "{rel_html}: missing WebPage");
+      assert!(html.contains("\"@type\":\"HowTo\""), "{rel_html}: missing HowTo");
+      assert!(html.contains("aria-current=\"page\""), "{rel_html}: missing aria-current");
+      assert!(
+        html.contains(&format!("href=\"{alternate_href}\"")),
+        "{rel_html}: missing locale switch {alternate_href}"
+      );
+      assert!(
+        html.contains(&format!("href=\"{expected_doc_href}\"")),
+        "{rel_html}: missing CLI doc link {expected_doc_href}"
+      );
+      assert!(html.contains("href=\"/SKILL.md\""), "{rel_html}: missing SKILL.md link");
+      assert!(html.contains("data-code-tabs"), "{rel_html}: missing OS-tabbed SKILL.md installer");
+      assert!(html.contains("data-mcp-switcher"), "{rel_html}: missing interactive MCP switcher");
+      assert!(!html.contains("{VERSION}"), "{rel_html}: unexpanded {{VERSION}} placeholder");
+      assert!(!html.contains("dataomni cli "), "{rel_html}: stale dataomni cli command");
+    }
+
+    // Reverse check: breaking an internal link on /ai-workflow/ must fail verify_html_invariants
+    let en_ai = fs::read_to_string(temp_dir.join("ai-workflow/index.html")).unwrap();
+    let broken_link = en_ai.replace("href=\"/docs/cli/\"", "href=\"/docs/nonexistent/\"");
+    assert!(verify_html_invariants("ai-workflow/index.html", &broken_link, &temp_dir).is_err());
 
     let _ = fs::remove_dir_all(&temp_dir);
   }
