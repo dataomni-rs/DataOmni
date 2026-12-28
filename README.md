@@ -598,6 +598,17 @@ bun install
 
 （暂无）
 
+### v1.4.2（2026-12-28）
+
+- **Cloudflare R2 全球镜像与双源应用内更新（`dl.dataomni.dev` 优先）**：
+  - 应用内签名更新器与最新版本检测优先访问 `https://dl.dataomni.dev/latest.json` 与镜像安装包，异常或不可达时自动回退至 GitHub Releases，显著改善中国大陆等网络环境下的下载与升级稳定性；
+  - 新增正式版发布镜像自动同步流水线（逐文件复核 GitHub 服务端 SHA-256、生成 `SHA256SUMS.txt` 与镜像 `latest.json`、保留最近 5 个版本），Homebrew Cask 同步默认指向 `dl.dataomni.dev` 并在镜像未就绪时自动回退 GitHub。
+- **SQL Server 会话锁超时隔离修复**：
+  - 恢复 `SqlServerPool::acquire_for_session` 为编辑器查询会话独立建连，避免复用带 `SET LOCK_TIMEOUT 5000` 的目录查询空闲连接导致用户会话误继承 5 秒锁超时，补齐 `@@LOCK_TIMEOUT` 回归冒烟断言（同步修复 Oracle 冒烟清理连接隔离）。
+- **依赖安全更新与审计收口**：
+  - 升级 `src-tauri/Cargo.lock` 中 `tauri`（`2.11.6 → 2.12.5`）、`tauri-runtime-wry`（`2.11.4 → 2.12.3`）、`tao`（`0.35.3 → 0.37.2`，修复 `RUSTSEC-2026-0717`）与 `field-offset`（`0.3.6 → 0.3.8`，移除 yanked 版本）；
+  - 升级 `bun.lock` 中 `vite`（`6.4.5 → 6.4.6`，修复 `GHSA-p4f5-76q4-ffq7`）与 `semver`（`6.3.1 → 6.3.2`、`7.8.5 → 7.8.6`，修复 `GHSA-rfgr-cjwv-66j6`），同步维护 Linux `zbus 5.19.0`（`RUSTSEC-2026-0724`）审计说明。
+
 ### v1.4.1（2026-12-15）
 
 - **查询结果一键复制与导出弹窗剪贴板闭环（`CP0–CP4`）**：
