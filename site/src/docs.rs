@@ -1815,6 +1815,21 @@ static ZH_DATABASES: DocPage = DocPage {
 
 const EN_CHANGELOG_SECTIONS: &[DocSection] = &[
   DocSection {
+    id: "v1-4-2",
+    toc_label: "v1.4.2 (2026-12-28)",
+    heading: "v1.4.2 — 2026-12-28",
+    blocks: &[
+      DocBlock::Paragraph(
+        "Distribution and stability patch adding a Cloudflare R2 global download mirror (dl.dataomni.dev) with automatic GitHub Releases fallback for the signed in-app updater and Homebrew Cask, isolating SQL Server query session lock timeouts, and clearing frontend and Rust dependency security advisories.",
+      ),
+      DocBlock::Bullets(&[
+        "Cloudflare R2 global mirror & dual-source in-app updater (dl.dataomni.dev primary): in-app version checks and Ed25519-signed updates try https://dl.dataomni.dev/latest.json and R2 packages first and automatically fall back to GitHub Releases when unreachable, improving download reliability across China and global networks; post-publish automation verifies server-side SHA-256 digests, publishes SHA256SUMS.txt and R2 latest.json (retaining the latest 5 releases), and points Homebrew Cask to dl.dataomni.dev with automatic GitHub fallback.",
+        "SQL Server session lock-timeout isolation: restores dedicated per-session connections in SqlServerPool::acquire_for_session so editor queries never inherit SET LOCK_TIMEOUT 5000 from idle catalog-query connections, covered by a @@LOCK_TIMEOUT smoke regression assertion (plus isolated Oracle smoke cleanup connections).",
+        "Dependency security updates & audit closure: updates src-tauri/Cargo.lock for tauri (2.11.6 -> 2.12.5), tauri-runtime-wry (2.11.4 -> 2.12.3), tao (0.35.3 -> 0.37.2, fixing RUSTSEC-2026-0717), and field-offset (0.3.6 -> 0.3.8, replacing yanked crate); updates bun.lock for vite (6.4.5 -> 6.4.6, GHSA-p4f5-76q4-ffq7) and semver (6.3.1 -> 6.3.2 / 7.8.5 -> 7.8.6, GHSA-rfgr-cjwv-66j6), and maintains Linux zbus 5.19.0 (RUSTSEC-2026-0724) audit tracking.",
+      ]),
+    ],
+  },
+  DocSection {
     id: "v1-4-1",
     toc_label: "v1.4.1 (2026-12-15)",
     heading: "v1.4.1 — 2026-12-15",
@@ -2030,7 +2045,7 @@ static EN_CHANGELOG: DocPage = DocPage {
   slug: DocSlug::Changelog,
   locale: Locale::En,
   meta_title: "Changelog & Release Notes — DataOmni",
-  meta_description: "Release history, new capabilities, security hardening, and upgrade notes for DataOmni v1.4.1 through v1.0.0 across macOS, Windows, and Linux.",
+  meta_description: "Release history, new capabilities, security hardening, and upgrade notes for DataOmni v1.4.2 through v1.0.0 across macOS, Windows, and Linux.",
   breadcrumb_group: "Releases",
   title: "Changelog",
   lead: "User-facing release highlights, security hardening milestones, and on-disk configuration compatibility guarantees across DataOmni releases.",
@@ -2039,6 +2054,21 @@ static EN_CHANGELOG: DocPage = DocPage {
 };
 
 const ZH_CHANGELOG_SECTIONS: &[DocSection] = &[
+  DocSection {
+    id: "v1-4-2",
+    toc_label: "v1.4.2（2026-12-28）",
+    heading: "v1.4.2 — 2026-12-28",
+    blocks: &[
+      DocBlock::Paragraph(
+        "分发提速与稳定性修复版本：新增 Cloudflare R2 全球下载镜像（dl.dataomni.dev）与应用内双源签名更新（不可达时自动回退 GitHub Releases），修复 SQL Server 编辑器会话误继承锁超时，并同步完成前端与 Rust 依赖安全升级。",
+      ),
+      DocBlock::Bullets(&[
+        "Cloudflare R2 全球镜像与双源应用内更新（dl.dataomni.dev 优先）：应用内版本检测与 Ed25519 签名更新优先访问 https://dl.dataomni.dev/latest.json 与镜像安装包，异常或不可达时自动回退至 GitHub Releases，显著改善中国大陆等网络环境下的下载与升级稳定性；正式版公开后自动复核 GitHub 服务端 SHA-256、发布 SHA256SUMS.txt 与镜像 latest.json（保留最近 5 个版本），Homebrew Cask 默认指向 dl.dataomni.dev 并在镜像未就绪时自动回退 GitHub。",
+        "SQL Server 会话锁超时隔离修复：恢复 SqlServerPool::acquire_for_session 为编辑器查询会话独立建连，避免复用带 SET LOCK_TIMEOUT 5000 的目录查询空闲连接导致用户会话误继承 5 秒锁超时，补齐 @@LOCK_TIMEOUT 回归冒烟断言（同步修复 Oracle 冒烟清理连接隔离）。",
+        "依赖安全更新与审计收口：升级 src-tauri/Cargo.lock 中 tauri（2.11.6 → 2.12.5）、tauri-runtime-wry（2.11.4 → 2.12.3）、tao（0.35.3 → 0.37.2，修复 RUSTSEC-2026-0717）与 field-offset（0.3.6 → 0.3.8，移除 yanked 版本）；升级 bun.lock 中 vite（6.4.5 → 6.4.6，GHSA-p4f5-76q4-ffq7）与 semver（6.3.1 → 6.3.2、7.8.5 → 7.8.6，GHSA-rfgr-cjwv-66j6），并同步维护 Linux zbus 5.19.0（RUSTSEC-2026-0724）审计说明。",
+      ]),
+    ],
+  },
   DocSection {
     id: "v1-4-1",
     toc_label: "v1.4.1（2026-12-15）",
@@ -2255,7 +2285,7 @@ static ZH_CHANGELOG: DocPage = DocPage {
   slug: DocSlug::Changelog,
   locale: Locale::Zh,
   meta_title: "版本更新记录与发布说明 — DataOmni",
-  meta_description: "DataOmni v1.4.1、v1.4.0 与 v1.3.x 至 v1.0.0 正式版一键复制、列宽拖拽、引擎缺口收口与配置文件前后向兼容说明。",
+  meta_description: "DataOmni v1.4.2、v1.4.1 与 v1.4.0 至 v1.0.0 正式版 Cloudflare R2 镜像双源更新、一键复制、列宽拖拽、引擎缺口收口与配置文件前后向兼容说明。",
   breadcrumb_group: "版本发布",
   title: "版本更新记录",
   lead: "记录 DataOmni 每个正式版本面向用户的核心能力演进、安全加固里程碑与本地配置兼容保障。",
@@ -2377,7 +2407,7 @@ const EN_PRIVACY_SECTIONS: &[DocSection] = &[
     heading: "Verifiable open-source builds and privacy contact",
     blocks: &[
       DocBlock::Paragraph(
-        "All application code, SQL/NoSQL drivers, static website generator code, and GitHub Actions release/notarization workflows are open source under the MIT License at https://github.com/dataomni-rs/DataOmni. Updates to this policy are tracked in version control alongside each release. For privacy, compliance, or security questions, open an issue or security advisory on the official GitHub repository.",
+        "All application code, SQL/NoSQL drivers, static website generator code, and GitHub Actions release/notarization workflows are open source under the MIT License at https://github.com/dataomni-rs/DataOmni. Updates to this policy are tracked in version control alongside each release. For privacy, compliance, or security questions, email support@dataomni.dev or open an issue or security advisory on the official GitHub repository.",
       ),
     ],
   },
@@ -2390,7 +2420,7 @@ static EN_PRIVACY: DocPage = DocPage {
   meta_description: "DataOmni collects zero telemetry, requires no account, stores passwords only in your OS keychain, isolates PROD from AI agents, and connects directly to databases.",
   breadcrumb_group: "Privacy & Security",
   title: "Privacy Policy & Security Architecture",
-  lead: "Last updated: December 27, 2026. DataOmni is built so your credentials, queries, and query results stay strictly between your workstation and your databases.",
+  lead: "Last updated: December 28, 2026. DataOmni is built so your credentials, queries, and query results stay strictly between your workstation and your databases.",
   toc_heading: "On this page",
   sections: EN_PRIVACY_SECTIONS,
 };
@@ -2505,7 +2535,7 @@ const ZH_PRIVACY_SECTIONS: &[DocSection] = &[
     heading: "可验证的开源构建与安全联络方式",
     blocks: &[
       DocBlock::Paragraph(
-        "DataOmni 的前后端源码、数据库驱动封装、静态官网生成器与 GitHub Actions 签名公证流水线全部在 https://github.com/dataomni-rs/DataOmni 以 MIT 许可证公开，可供企业安全团队逐行审计。本声明随代码库版本同步演进；如有隐私合规或安全问题，欢迎通过官方 GitHub Issues 或 Security Advisories 联系维护团队。",
+        "DataOmni 的前后端源码、数据库驱动封装、静态官网生成器与 GitHub Actions 签名公证流水线全部在 https://github.com/dataomni-rs/DataOmni 以 MIT 许可证公开，可供企业安全团队逐行审计。本声明随代码库版本同步演进；如有隐私合规或安全问题，请发邮件至 support@dataomni.dev，或通过官方 GitHub Issues / Security Advisories 联系维护团队。",
       ),
     ],
   },
@@ -2518,7 +2548,7 @@ static ZH_PRIVACY: DocPage = DocPage {
   meta_description: "DataOmni 坚持零遥测、无云端账号与数据库直连架构：口令与密钥仅存操作系统钥匙串，生产环境对 AI Agent 物理不可见，可选版本检查与 AI 模块均可关闭或编译期物理剔除。",
   breadcrumb_group: "隐私与安全",
   title: "隐私政策与数据安全声明",
-  lead: "最后更新：2026 年 12 月 27 日。DataOmni 从架构层确保数据库凭据、SQL 脚本与查询结果始终只留在您的工作站与目标数据库之间。",
+  lead: "最后更新：2026 年 12 月 28 日。DataOmni 从架构层确保数据库凭据、SQL 脚本与查询结果始终只留在您的工作站与目标数据库之间。",
   toc_heading: "本页目录",
   sections: ZH_PRIVACY_SECTIONS,
 };
