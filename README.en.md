@@ -325,6 +325,7 @@ bun run check      # lint, typecheck, frontend tests, cargo fmt / clippy / tests
 ## Contributing
 
 Issues and pull requests are welcome: [Issues](https://github.com/dataomni-rs/DataOmni/issues).
+For support or general inquiries, email [support@dataomni.dev](mailto:support@dataomni.dev).
 Run `bun run check` before opening a pull request.
 
 ## License

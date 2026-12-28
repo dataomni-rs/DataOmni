@@ -925,6 +925,7 @@ v0.3 只差 Windows 安装验证，所以这一版**不提供 Windows 安装包*
 ## 📞 联系我们
 
 - **官方网站**: [dataomni.dev/zh/](https://dataomni.dev/zh/)（[English](https://dataomni.dev)）
+- **支持邮箱**: [support@dataomni.dev](mailto:support@dataomni.dev)
 - **项目主页**: [GitHub](https://github.com/dataomni-rs/DataOmni)
 - **问题反馈**: [Issues](https://github.com/dataomni-rs/DataOmni/issues)
 - **功能建议**: [Discussions](https://github.com/dataomni-rs/DataOmni/discussions)
