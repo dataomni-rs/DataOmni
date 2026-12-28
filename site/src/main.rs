@@ -905,6 +905,14 @@ mod tests {
     let zh_home = fs::read_to_string(temp_dir.join("zh/index.html")).unwrap();
     assert!(en_home.contains("href=\"/privacy/\""), "EN footer missing /privacy/");
     assert!(zh_home.contains("href=\"/zh/privacy/\""), "ZH footer missing /zh/privacy/");
+    assert!(
+      en_home.contains("href=\"mailto:support@dataomni.dev\""),
+      "EN footer missing support@dataomni.dev"
+    );
+    assert!(
+      zh_home.contains("href=\"mailto:support@dataomni.dev\""),
+      "ZH footer missing support@dataomni.dev"
+    );
 
     let privacy_en = fs::read_to_string(temp_dir.join("privacy/index.html")).unwrap();
     let privacy_zh = fs::read_to_string(temp_dir.join("zh/privacy/index.html")).unwrap();
@@ -914,6 +922,13 @@ mod tests {
     assert!(privacy_zh.contains("Cloudflare Pages"));
     assert!(privacy_en.contains("https://dl.dataomni.dev/latest.json"));
     assert!(privacy_zh.contains("https://dl.dataomni.dev/latest.json"));
+    assert!(privacy_en.contains("support@dataomni.dev"));
+    assert!(privacy_zh.contains("support@dataomni.dev"));
+
+    let changelog_en = fs::read_to_string(temp_dir.join("changelog/index.html")).unwrap();
+    let changelog_zh = fs::read_to_string(temp_dir.join("zh/changelog/index.html")).unwrap();
+    assert!(changelog_en.contains("id=\"v1-4-2\""));
+    assert!(changelog_zh.contains("id=\"v1-4-2\""));
 
     // Reverse check: broken internal route link or cross-page anchor must fail verify_html_invariants
     let mcp_en = fs::read_to_string(temp_dir.join("docs/mcp/index.html")).unwrap();
@@ -1036,10 +1051,12 @@ mod tests {
     assert!(zh_ai.contains("https://dataomni.dev/assets/og-ai-zh.png"));
     let broken_link = en_ai.replace("href=\"/docs/cli/\"", "href=\"/docs/nonexistent/\"");
     assert!(verify_html_invariants("ai-workflow/index.html", &broken_link, &temp_dir).is_err());
-    let inverted_dates = en_ai.replace(
-      "\"datePublished\":\"2026-12-27\",\"dateModified\":\"2026-12-27\"",
-      "\"datePublished\":\"2026-12-27\",\"dateModified\":\"2026-12-15\"",
-    );
+    let released_at = resolve_released_at(&repo_root, None).unwrap();
+    let site_updated_at = resolve_site_updated_at(&repo_root, None, &released_at).unwrap();
+    let expected_dates =
+      format!("\"datePublished\":\"2026-12-27\",\"dateModified\":\"{site_updated_at}\"");
+    let inverted_dates = en_ai
+      .replace(&expected_dates, "\"datePublished\":\"2026-12-27\",\"dateModified\":\"2026-12-15\"");
     assert_ne!(inverted_dates, en_ai, "expected datePublished/dateModified pair in ai-workflow");
     assert!(verify_html_invariants("ai-workflow/index.html", &inverted_dates, &temp_dir).is_err());
 

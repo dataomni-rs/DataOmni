@@ -12,6 +12,7 @@ pub const CF_PAGES_HOST: &str = "dataomni-site.pages.dev";
 pub const DOWNLOAD_ORIGIN: &str = "https://dl.dataomni.dev";
 pub const REPO_URL: &str = "https://github.com/dataomni-rs/DataOmni";
 pub const TAP_REPO_URL: &str = "https://github.com/dataomni-rs/homebrew-tap";
+pub const SUPPORT_EMAIL: &str = "support@dataomni.dev";
 pub const INDEXNOW_KEY: &str = "da7a0f91c8e24f5bb3109a6e7d2c84f1";
 pub const ROBOTS_INDEX_DIRECTIVE: &str =
   "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1";
@@ -375,7 +376,7 @@ fn render_smoke_counts(html: &mut String, counts: &str) -> Result<(), std::fmt::
 fn render_organization_node(json: &mut String) -> Result<(), std::fmt::Error> {
   write!(
     json,
-    "{{\"@type\":\"Organization\",\"@id\":\"{SITE_ORIGIN}/#organization\",\"name\":\"DataOmni\",\"url\":\"{SITE_ORIGIN}/\",\"logo\":{{\"@type\":\"ImageObject\",\"url\":\"{SITE_ORIGIN}/assets/icon-256.png\",\"width\":256,\"height\":256}},\"sameAs\":[\"{REPO_URL}\",\"{TAP_REPO_URL}\"]}}"
+    "{{\"@type\":\"Organization\",\"@id\":\"{SITE_ORIGIN}/#organization\",\"name\":\"DataOmni\",\"url\":\"{SITE_ORIGIN}/\",\"email\":\"{SUPPORT_EMAIL}\",\"logo\":{{\"@type\":\"ImageObject\",\"url\":\"{SITE_ORIGIN}/assets/icon-256.png\",\"width\":256,\"height\":256}},\"sameAs\":[\"{REPO_URL}\",\"{TAP_REPO_URL}\"]}}"
   )
 }
 
@@ -1324,6 +1325,7 @@ fn render_footer(
     escape_html(copy.footer_releases)
   )?;
   writeln!(html, "        <a href=\"{REPO_URL}/issues\">{}</a>", escape_html(copy.footer_issues))?;
+  writeln!(html, "        <a href=\"mailto:{SUPPORT_EMAIL}\">{SUPPORT_EMAIL}</a>")?;
   writeln!(
     html,
     "        <a href=\"{REPO_URL}/blob/main/LICENSE\">{}</a>",
@@ -3429,6 +3431,7 @@ pub fn render_llms_txt(version: &str, released_at: &str) -> Result<String, std::
   writeln!(md)?;
   writeln!(md, "- Latest stable version: `v{version}` ({released_at})")?;
   writeln!(md, "- License: MIT (`{REPO_URL}`)")?;
+  writeln!(md, "- Contact: `{SUPPORT_EMAIL}` (`{REPO_URL}/issues`)")?;
   writeln!(md, "- Platforms: macOS 12+ (Apple Silicon, Developer ID signed & notarized), Windows 10/11 (x64 MSI & NSIS), Linux (x86_64 `.deb` & `.rpm`)")?;
   writeln!(md, "- macOS Homebrew Tap: `brew install --cask dataomni-rs/tap/dataomni`")?;
   writeln!(
