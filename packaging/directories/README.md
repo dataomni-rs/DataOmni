@@ -1,6 +1,6 @@
 # Ecosystem Directory Submission Guidelines & Metadata
 
-Canonical English metadata, audited upstream submission rules (2026-11), hard eligibility gates, and copy-paste snippets for DataOmni. Keep every capability claim synchronized with `rfcs/mcp-server.md`, `rfcs/agent-cli.md`, `https://dataomni.dev/docs/mcp/`, and `https://dataomni.dev/privacy/`.
+Canonical English metadata, audited upstream submission rules (2026-12), hard eligibility gates, and copy-paste snippets for DataOmni. Keep every capability claim synchronized with `rfcs/mcp-server.md`, `rfcs/agent-cli.md`, `https://dataomni.dev/docs/mcp/`, and `https://dataomni.dev/privacy/`.
 
 ---
 
@@ -8,9 +8,13 @@ Canonical English metadata, audited upstream submission rules (2026-11), hard el
 
 1. **Glama Organization Ownership File (`glama.json`)**: Root `glama.json` is committed with maintainer ownership (`yuxuetr`) and exempted in `.github/workflows/ci.yml`, ready for claiming the `dataomni-rs/DataOmni` server on Glama.
 2. **Submission Sequence & Star Gates**:
-   - **Zero-star channels (ready anytime)**: Search Console / IndexNow -> Glama.ai -> `punkpeye/awesome-mcp-servers` -> Official MCP Registry (`registry.modelcontextprotocol.io`) / Smithery -> `chrysler-stone/awesome-tauri-apps` & Tauri Discord `#showcase`.
+   - **Zero-star channels (ready anytime)**:
+     - `chrysler-stone/awesome-tauri-apps` & Tauri Discord `#showcase`: **immediately ready** (no Glama prerequisite, no star gate).
+     - Glama.ai (`https://glama.ai/mcp/servers`): submit `https://github.com/dataomni-rs/DataOmni`, claim via `glama.json`, and configure Glama's container introspection Dockerfile (`dataomni mcp` over stdio) so the quality score badge turns green.
+     - `punkpeye/awesome-mcp-servers`: **depends on Glama first** — `.github/workflows/check-glama.yml` requires the Glama score badge in the PR entry, and `CONTRIBUTING.md` requires a backlink to the Glama listing from `README.md` or `dataomni.dev`.
+     - Official MCP Registry (`registry.modelcontextprotocol.io`): audited `server.schema.json` (`2025-12-11`) requires either `remotes[]` (hosted HTTP/SSE) or `packages[]` (`npm`, `pypi`, `oci`, `nuget`, `mcpb`). Because `dataomni mcp` reads host OS Keychain credentials (inaccessible from an OCI container), do **not** publish a non-functional OCI image; package a signed `.mcpb` release bundle with `fileSha256` if/when targeting the registry.
    - **Gated channels (wait until threshold is met to avoid automated closure)**:
-     - `microsoft/winget-pkgs`: Wait until initial package PR `#481999` merges before opening a `1.3.0+` update PR via `scripts/winget-manifest.sh`.
+     - `microsoft/winget-pkgs`: Wait until initial package PR `#481999` merges before opening a `1.4.2+` update PR via `scripts/winget-manifest.sh`.
      - `rust-unofficial/awesome-rust`: Requires **`> 50` GitHub stars** (or `> 2,000` crates.io downloads).
      - `Homebrew/homebrew-cask`: Requires `dataomni.dev` domain age **`>= 30` days** AND GitHub stars **`>= 75`** (`>= 225` when self-submitted by a maintainer).
 
@@ -118,17 +122,26 @@ Windows (NSIS per-user install):
 
 ### `punkpeye/awesome-mcp-servers` Entry (`🗄️ Databases`, Alphabetical Order)
 
-> **Gate**: Submit and claim `https://github.com/dataomni-rs/DataOmni` on `https://glama.ai/mcp/servers` first so `check-glama.yml` passes. Legend icons: `🦀` Rust, `🏠` Local service, `🍎` macOS, `🪟` Windows, `🐧` Linux.
+> **Gate (audited `.github/workflows/check-glama.yml` & `CONTRIBUTING.md`)**:
+> 1. Submit and claim `https://github.com/dataomni-rs/DataOmni` on `https://glama.ai/mcp/servers`, and add a Glama Dockerfile so Glama's introspection check passes and generates a score badge.
+> 2. Add a backlink/badge to the Glama server listing in `README.md` or `dataomni.dev`, and mention the backlink in the PR description.
+> 3. Append the Glama score badge directly to the added README entry line (otherwise `check-glama.yml` labels the PR `missing-glama`). Replace `<GLAMA_PATH>` with the exact `owner/repo` path assigned by Glama (typically `@dataomni-rs/DataOmni` or `dataomni-rs/DataOmni`).
+>
+> Legend icons: `🦀` Rust, `🏠` Local service, `🍎` macOS, `🪟` Windows, `🐧` Linux.
 
 ```markdown
-- [dataomni-rs/DataOmni](https://github.com/dataomni-rs/DataOmni) 🦀 🏠 🍎 🪟 🐧 - Native desktop database client with a built-in read-only stdio MCP server across PostgreSQL, MySQL, Oracle, SQLite, DuckDB, ClickHouse, MongoDB, Redis, Neo4j, and Elasticsearch, backed by OS keychain secrets and physical production isolation.
+- [dataomni-rs/DataOmni](https://github.com/dataomni-rs/DataOmni) 🦀 🏠 🍎 🪟 🐧 - Native desktop database client with a built-in read-only stdio MCP server across PostgreSQL, MySQL, Oracle, SQLite, DuckDB, ClickHouse, MongoDB, Redis, Neo4j, and Elasticsearch, backed by OS keychain secrets and physical production isolation. [![<GLAMA_PATH> MCP server](https://glama.ai/mcp/servers/<GLAMA_PATH>/badges/score.svg)](https://glama.ai/mcp/servers/<GLAMA_PATH>)
 ```
 
 ---
 
 ## 2. Tauri Showcase (`chrysler-stone/awesome-tauri-apps` & Tauri Discord `#showcase`)
 
-> **Upstream Rule Note**: Official `tauri-apps/awesome-tauri` removed its `Applications` showcase section (now restricted to plugins, templates, integrations, and guides). Strict Tauri awesome-list linter rules still worth keeping: alphabetical order, **under 24 words**, **no leading `A`/`An`**, and **no parentheses or nested links** in the description.
+> **Upstream Rule Note (audited 2026-12)**: Official `tauri-apps/awesome-tauri` removed its `Applications` showcase section (now restricted to plugins, templates, integrations, and guides). In `chrysler-stone/awesome-tauri-apps`:
+> - Category: `## Developer Tools` (insert alphabetically as the first entry, directly before `DevPod`).
+> - Required PR title: `Add DataOmni (Developer Tools)`.
+> - No `(Paid)` / `(Commercial)` suffix because DataOmni is completely free and MIT-licensed.
+> - Keep strict awesome-list hygiene: under 24 words, no leading `A`/`An`, ends with a period, no parentheses or nested links.
 
 ```markdown
 - [DataOmni](https://github.com/dataomni-rs/DataOmni) - Native client for SQL, MongoDB, Redis, Neo4j, and Elasticsearch with keychain credentials, previewed transactions, and read-only MCP.

@@ -31,6 +31,7 @@
 | v1.3.4 架构稳固与安全加固 | 2026-11-28 全仓架构与安全深度审计收口：信任边界与注入封堵（`H1–H7`）、前端竞态/方言收口与后端并发阻塞修复（`H8–H13`）、纵深防线与按变化边界结构减债（`H14–H18`） | [x] `H1–H18` 三批全部收口，已于 2026-11-28 正式发布 `v1.3.4`（PR `#86` / `#87` / `#88` + tag `v1.3.4`） |
 | v1.4.0 集成库缺口收口 | 达梦改结构、Redis mTLS、OpenSearch 只读兼容、MongoDB `--jsonArray`/聚合导出/`collMod`、ES 多节点容错、兼容库冒烟稳态、Doris/StarRocks 预设、ClickHouse 非事务 CSV 追加与 Oracle TCPS/Wallet（[`rfcs/engine-gap-closure-1.4.md`](rfcs/engine-gap-closure-1.4.md)） | [x] `EG0-E2`、`EG1–EG8` 全部落地并通过全量闸门（`EG0-E1` 达梦 ODBC `EXPLAIN` 留待 `cu` 真库复测） |
 | v1.4.x 网格交互与一键复制 | 结果工具栏跨页一键复制（TSV/CSV/JSON/Markdown/SQL）+ 导出弹窗「复制到剪贴板」+ 查询结果/表数据列宽自由拖拽与双击展开 | [x] `CP0–CP4` 与列宽拖拽修复全部落地并通过 WKWebView/Playwright 实机核验及全量前端闸门（226 文件 2,555 测试全绿） |
+| v1.4.1–v1.4.2 正式发版与国内加速分发 | 网格交互/列宽修复与依赖安全升级、Cloudflare R2 国内加速镜像（`dl.dataomni.dev`）、官网 AI 自动化工作流改版与 `support@dataomni.dev` | [x] `v1.4.1`（2026-12-26）与 `v1.4.2`（2026-12-28）正式发布；R2 镜像、应用内更新 `latest.json`、`dataomni-rs/homebrew-tap` 自动同步、双语 README 与 `dataomni.dev` 全量上线 |
 | v2.0 商业企业版筹备 | 面向企业的收费版（国产信创深度包 + 云数据库企业认证包 + 私有部署团队治理控制面），私有 crate 隔离不破坏 MIT 开源主仓（[`rfcs/team-enterprise-edition.md`](rfcs/team-enterprise-edition.md)） | [ ] 架构草案已定稿（`ENT0–ENT4`），位于 `v1.4.0` 收口之后启动 |
 | 持续运维与条件项 | `V1` 跨平台实机验收、`V2` Nightly 稳态、`U3` 外部渠道与目录、`M2` 国产库、`M3` MAS 沙盒变体（`rfcs/roadmap-1.3.md` 长期跟踪项） | [-] `P4` 已清零；`M2` 已并入 `DC5–DC6` 跟踪，其余按外部触发条件推进 |
 
@@ -71,8 +72,8 @@
 - [x] U2 官网双语隐私与安全合规声明页（`/privacy/` 与 `/zh/privacy/`，独立官网 PR `#51` / `1642fc0` 已上线）
   - 已在 `site/` 新增中英双语隐私政策与数据安全声明页（零遥测、无云账号、凭据只进系统钥匙串、三类出网请求完整披露、只读 Agent `PROD` 物理不可见、`--no-default-features` 编译剔除），补齐页脚、侧边栏与 `sitemap.xml` 并修复窄屏 `.docs-sidebar` 横向溢出；`site:check`、桌面深浅色与真实 375px 视口（`scrollWidth=375`）及线上 `https://dataomni.dev/privacy/`、`https://dataomni.dev/zh/privacy/`（HTTP 200）全部核验通过。
 - [-] U3 在途外部渠道收口、官网 SEO/GEO 与生态目录推广
-  - [-] `HOMEBREW_TAP_TOKEN` 跨仓自动同步闭环：`v1.2.2`（运行 `44457288934`）因 Tap 已是最新提前退出未触达 `git push`；`v1.3.0` / `v1.3.1` 首次 `release: published` 推送因令牌权限触发 `403` 后，已更新为具备 `dataomni-rs/homebrew-tap` `Contents: Read and write` 的 Fine-grained PAT 并经 `workflow_dispatch`（运行 `45015753561`）实测真推 `v1.3.1` 成功（`dataomni-rs/homebrew-tap@d3d9e75`）；待下次正式发版确认 `release: published` 自动触发闭环。
-  - [ ] WinGet（已提首单 PR：`microsoft/winget-pkgs#481999` 等待上游人工合入）：首单未合入前不重复开第二单；合入后运行 `scripts/winget-manifest.sh` 提交最新稳定版，分别在 `README.md` / `README.en.md` 与 `site/`（独立 PR）补上 `winget install DataOmni.DataOmni`，并在下次发版时对齐 `src-tauri/tauri.conf.json` 的 `bundle.publisher`。
+  - [x] `HOMEBREW_TAP_TOKEN` 跨仓自动同步闭环：`v1.2.2`（运行 `44457288934`）因 Tap 已是最新提前退出未触达 `git push`；`v1.3.0` / `v1.3.1` 首次 `release: published` 推送因令牌权限触发 `403` 后，已更新为具备 `dataomni-rs/homebrew-tap` `Contents: Read and write` 的 Fine-grained PAT 并经 `workflow_dispatch`（运行 `45015753561`）实测真推 `v1.3.1` 成功（`dataomni-rs/homebrew-tap@d3d9e75`）；`v1.4.2`（2026-12-28）公开后由 `release: published` 自动触发 `homebrew-tap.yml`（运行 `52248372793`）实测真推 `dataomni-rs/homebrew-tap@91a5fdc` 成功，闭环验收通过。
+  - [ ] WinGet（已提首单 PR：`microsoft/winget-pkgs#481999`，2026-12-28 核查仍为 `OPEN`、`Azure-Pipeline-Passed` / `Validation-Completed`，等待上游社区 moderator 人工合入）：首单未合入前不重复开第二单；合入后运行 `scripts/winget-manifest.sh` 提交最新稳定版，分别在 `README.md` / `README.en.md` 与 `site/`（独立 PR）补上 `winget install DataOmni.DataOmni`，并在下次发版时对齐 `src-tauri/tauri.conf.json` 的 `bundle.publisher`。
   - [ ] 上游 `Homebrew/homebrew-cask`：待 `dataomni.dev` 域名注册满 30 天且主仓星标达标（他人提 ≥75 / 维护者自提 ≥225）后，将 `packaging/homebrew/Casks/dataomni.rb` 原样提交至官方核心库。
   - [ ] Windows 代码签名评估：结合 Windows 用户反馈评估接入 Azure Trusted Signing 云端签名消除 SmartScreen 首次运行提示。
   - [ ] 生态目录按准入门槛分批投稿（规范与合规文案已归档 `packaging/directories/README.md`，`d907c08` 已补齐根目录 `glama.json`、CI 免编译豁免与 `v1.3.0` 13 项 MCP 工具元数据，待对外提交）：
