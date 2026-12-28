@@ -1,35 +1,88 @@
-# DataOmni
+# DataOmni — Native Rust Database Client & Headless Read-Only Engine for AI
 
-**English** | [中文](README.md) | [Website](https://dataomni.dev)
+**English** | [中文](README.md) | [Website](https://dataomni.dev) | [AI Workflow](https://dataomni.dev/ai-workflow/) | [Docs](https://dataomni.dev/docs/quickstart/) | [SKILL.md](https://dataomni.dev/SKILL.md)
 
-A desktop database client for relational databases, MongoDB, Redis, Neo4j and Elasticsearch,
-built with Tauri 2, React and Rust. It runs on macOS, Windows and Linux, and the interface is
-available in English and Chinese (the language switch is at the bottom of the sidebar).
+A MIT-licensed native desktop database client built with Tauri 2, React and Rust across 19 SQL and
+NoSQL engines (20 tested server profiles), with zero plaintext passwords and bilingual English /
+Chinese UI. Configure your test databases and SSH tunnels once, close the GUI, and let Claude Code,
+Codex, Cursor, Windsurf, or Gemini CLI query headlessly via `dataomni` CLI + `SKILL.md` or stdio
+MCP — with `PROD` physically hidden.
 
 ![DataOmni](images/en/overview.png)
 
 ## Why DataOmni
 
-- **One client for 20 real-server-tested databases.** MySQL, PostgreSQL, SQLite, SQL Server, Oracle, DuckDB,
-  ClickHouse and opt-in Dameng DM8 (`--features odbc` + BYO official ODBC driver), plus MariaDB, TiDB,
-  OceanBase, CockroachDB, openGauss (sha256 & SM3) and KingbaseES (PG mode) through the compatible
+- **One native client for 19 engines (20 real-server-tested profiles).** MySQL, PostgreSQL, SQLite,
+  SQL Server, Oracle (Instant Client bundled), DuckDB, ClickHouse and opt-in Dameng DM8
+  (`--features odbc` + BYO official ODBC driver), plus MariaDB, TiDB, OceanBase, CockroachDB,
+  openGauss (sha256 & SM3), KingbaseES (PG mode), Apache Doris and StarRocks through the compatible
   connection types. MongoDB, Redis, Neo4j and Elasticsearch / OpenSearch each get their own workspace.
-- **Every statement it sends is guarded.** Edits are queued, previewed as the exact SQL that will
-  run, committed in one transaction, and each affected row count is checked. Destructive statements
-  ask first, and the threshold depends on the connection's environment (production is stricter).
-- **It shows what the database said.** Errors come with SQLSTATE, line and column, DETAIL, HINT,
-  constraint and table names. A failed connection tells you which step broke: name resolution, a
-  refused port, a port that accepts and drops the connection, or credentials.
-- **Credentials stay in the system keychain** (macOS Keychain, Windows Credential Manager, Linux
-  Secret Service). The configuration file only stores references.
-- **Read-only access for AI agents.** The standalone `dataomni` CLI and `dataomni mcp` server let
-  Claude Code, Claude Desktop, Cursor, Codex and similar agents query the non-production connections
-  you explicitly opened, read-only, without launching the GUI or ever seeing a password.
+- **Headless read-only engine for AI agents.** Configure `DEV` / `TEST` / `STAGING` databases and
+  SSH tunnels once in the GUI, close the window, and hand `dataomni` CLI + `SKILL.md` or standard
+  stdio `dataomni mcp` to your AI coding tools. `PROD` connections are physically invisible and
+  writes exit with code 3.
+- **Excel-grade grid ergonomics with zero silent commits.** Rectangular drag-selection with exact
+  `BigInt` stats, quick filters, 2-row side-by-side diff, `Cmd+D` fill, and one-click copy. Every
+  edit queues locally, previews exact SQL, commits in one transaction, and checks affected row
+  counts with original values in `WHERE`.
+- **Actionable diagnostics & OS keychain security.** Errors show SQLSTATE, line/column, DETAIL,
+  HINT, constraint and table names; connection diagnostics pinpoint DNS, port refusal, TLS, SSH host
+  keys, or credentials. Passwords, SSH passphrases and AI API keys stay strictly in your OS keychain
+  (macOS Keychain, Windows Credential Manager, Linux Secret Service).
+
+## Headless AI Workflow (CLI + SKILL.md + stdio MCP)
+
+Stop pasting database passwords into `.env` or third-party MCP configs, and stop keeping a desktop
+database client open while coding. The same signed `dataomni` binary serves both the GUI and a
+headless read-only engine (see the full [AI Headless Workflow guide](https://dataomni.dev/ai-workflow/)):
+
+1. **Configure once in GUI**: add your `DEV` / `TEST` / `STAGING` connections and SSH tunnels, store
+   secrets in your OS keychain, and explicitly toggle **Command line & agent access → Read-only**
+   (signs an HMAC-SHA256 grant with your keychain secret so editing `connections.json` cannot bypass
+   it).
+2. **Close the desktop app**: zero idle GUI memory and no background daemon needed; passwords are
+   never handed to callers.
+3. **Let AI query safely**: attach `SKILL.md` + `dataomni` CLI or persistent stdio `dataomni mcp`.
+   `PROD` connections are physically invisible, and every query passes both a dialect read-only
+   lexer gate and a database `READ ONLY` transaction ending in `ROLLBACK` (writes fail with exit
+   code 3).
+
+```bash
+# Option A: Drop-in SKILL.md for terminal agents (or curl https://dataomni.dev/SKILL.md)
+mkdir -p ~/.claude/skills/dataomni
+dataomni guide > ~/.claude/skills/dataomni/SKILL.md
+
+# Option B: Standard stdio MCP (13 readOnlyHint tools, persistent SSH tunnel reuse)
+claude mcp add dataomni -- /Applications/DataOmni.app/Contents/MacOS/dataomni mcp
+# Codex CLI:  codex mcp add dataomni -- /Applications/DataOmni.app/Contents/MacOS/dataomni mcp
+# Gemini CLI: gemini mcp add dataomni /Applications/DataOmni.app/Contents/MacOS/dataomni mcp
+# Linux: /usr/bin/dataomni | Windows (NSIS): %LOCALAPPDATA%\DataOmni\dataomni.exe
+```
+
+- **Relational & NoSQL read-only commands**: `connections`, `dictionary` (enriched with local
+  `semantics/<id>.md` business notes), `schema`, `ddl`, `query` (`:name` bind parameters via
+  `--param` / `--param-null` / `--params-json`), `explain` (never `ANALYZE`), `profile` (built-in
+  DuckDB profiling, plus `--file` on CLI), `diff` (read-only cross-connection schema diff in JSON
+  or Markdown), `export` (CSV / JSON / Parquet), `backup`, `test`, plus read-only `mongo`, `redis`
+  (only server-flagged `readonly` commands), `neo4j` (read transactions), and `es` (method + path
+  allowlist). Compatible with legacy prefix `dataomni cli <command>`.
+- **Agent-friendly output & audit trail**: piped calls emit compact single-line JSON (`schema: 1`,
+  zero ANSI codes), while interactive terminals auto pretty-print with syntax color (`--pretty`,
+  `--compact`/`-c`, `--color`, `--no-color`, `NO_COLOR`). Exit codes `0–4` distinguish SQL/DB
+  errors, missing grant/bad args, read-only refusals, and network/keychain errors. `dataomni-cli.log`
+  records leading keyword, length and SHA-256 only—never raw SQL or bind values—and Settings →
+  Command line & Agent includes one-click client snippets, `SKILL.md` export, and a read-only audit
+  viewer.
+- **MCP filesystem isolation & honest boundary**: `dataomni mcp` intentionally excludes `export`,
+  `backup`, `csv-preview` and `profile --file` so non-shell clients have zero host filesystem
+  side-channels. SQL Server is excluded because TDS lacks session-level `READ ONLY` transactions.
+  For defense in depth, pair DataOmni with a least-privilege read-only database user (app gates
+  block writes, not administrative functions such as `pg_terminate_backend`).
 
 ## Compatibility
 
-Every row below comes from smoke tests run against a real server (`src-tauri/tests/*_smoke.rs`),
-not from protocol compatibility on paper. The last full run was on 2026-10-16. The
+Every row below comes from automated smoke tests run against real server instances
+(`src-tauri/tests/*_smoke.rs`), not from protocol compatibility on paper. The
 [Chinese README](README.md#兼容性矩阵) lists the known gaps of each server in detail.
 
 | Server | Version | Connection type | Status |
@@ -84,6 +137,20 @@ not from protocol compatibility on paper. The last full run was on 2026-10-16. T
 
 - Server-side paging with stable ordering; sorting and filtering run in the database against the
   whole table.
+- **Excel-grade grid ergonomics** (shared by Table Data & SQL Results):
+  - Rectangular drag-selection with a live status bar showing exact `BigInt` sum, avg, min, max,
+    non-null and distinct counts (click any metric to copy).
+  - Right-click quick cell filters (`=`, `≠`, `IS NULL`, `IS NOT NULL`), in-grid `⌘F` / `Ctrl+F`
+    find & match-only filtering, vertical single-row detail drawer, and side-by-side 2-row diff
+    highlighting.
+  - Full-header click & `Shift+click` multi-column sorting, horizontal drag-to-reorder columns,
+    smooth column resizing up to `2400px` with double-click auto-fit, and `⌘D` / `Ctrl+D` safe batch
+    fill / set `NULL` (queued through the pending transaction preview).
+- **One-click Copy split button & column exports**: copy full loaded SQL results or current table
+  page as `TSV`, `CSV`, `JSON`, `Markdown table`, or single-table `INSERT SQL` directly from the
+  toolbar; copy formatted output to the clipboard from the Export modal (`10,000` rows / `5 MiB`
+  guard); or right-click any column to copy dialect-escaped SQL `IN (...)` lists and run
+  selected-column / `DISTINCT` exports.
 - NULL, empty strings, whitespace-only values and binary values look different in the grid.
 - Rows are located by a real primary key or a qualifying unique index. A query result is editable
   only when it can be proven to map to unique rows of one table; otherwise it is read-only and the
@@ -128,7 +195,9 @@ not from protocol compatibility on paper. The last full run was on 2026-10-16. T
   export. Never adds a dual Y-axis; beyond 200 rows, offers explicit in-memory DuckDB aggregation
   (`SUM`/`AVG`/`COUNT`/`MAX`/`MIN` + Top N) instead of silent sampling.
 
-![Queued edits previewed as SQL](images/en/table-edit.png)
+![Queued edits & side-by-side 2-row diff](images/en/table-edit.png)
+
+![Built-in DuckDB column profiling](images/en/analytics.png)
 
 ![ER diagram](images/en/er-diagram.png)
 
@@ -151,6 +220,8 @@ not from protocol compatibility on paper. The last full run was on 2026-10-16. T
 ![MongoDB workspace](images/en/mongodb.png)
 
 ![Redis workspace](images/en/redis.png)
+
+![Neo4j interactive graph workspace](images/en/neo4j.png)
 
 ### Connections and security
 
@@ -183,42 +254,11 @@ not from protocol compatibility on paper. The last full run was on 2026-10-16. T
 - Builds without AI: `bun tauri build -- --no-default-features` leaves the code that talks to model
   services out of the binary.
 
-### Command line and agents
-
-The standalone `dataomni` CLI (with backward-compatible alias `dataomni cli <command>`) gives
-terminals and AI agents read-only access to the connections you configured in the app, headless,
-without ever handing over a password.
-
-- Access is opt-in per connection (connection form → "Command line & agent access": off or
-  read-only; off by default). Production connections are never visible, and no command-line flag changes that.
-- Relational databases: `query` (with `:name` bind parameters via `--param` / `--param-null` /
-  `--params-json`), `explain` (never `ANALYZE`), `schema`, `ddl`, `diff` (read-only cross-connection
-  schema diff in JSON or Markdown), `dictionary` (automatically enriched with local business semantics
-  from `semantics/<id>.md`), `profile` (built-in DuckDB column profiling, plus `--file` on CLI),
-  `export` (CSV / JSON / Parquet), `backup` and `test`. Only a single read statement is accepted, and
-  it runs inside the database's own read-only transaction, ending in a rollback.
-- MongoDB, Redis, Neo4j and Elasticsearch each have read-only commands. For example, Redis only runs
-  commands the server itself flags as `readonly`.
-- Interactive terminals get pretty-printed, syntax-highlighted JSON and Markdown automatically, while
-  piped output stays compact plain JSON (`--pretty`, `--compact`/`-c`, `--color`, `--no-color`,
-  `NO_COLOR`). Exit codes distinguish database errors, bad arguments, refusals and connection failures.
-  `dataomni guide` (identical to the hosted [`https://dataomni.dev/SKILL.md`](https://dataomni.dev/SKILL.md))
-  prints an agent skill ready to save as `SKILL.md`.
-- Settings → Command line & Agent provides one-click Claude Code / Claude Desktop / Cursor setup
-  snippets, `SKILL.md` export, and a read-only viewer for the `dataomni-cli.log` audit trail (which
-  records leading keyword, length and SHA-256 only—never raw SQL or bind values).
-- Agents that cannot run a shell (Claude Desktop and the like) can use `dataomni mcp`, the same
-  read-only commands served as an MCP server over stdio with persistent SSH tunnel reuse, behind the
-  same access rules. Local file tools (`export`, `backup`, `csv-preview`, `profile --file`) are
-  excluded from MCP. Example:
-  `claude mcp add dataomni -- /Applications/DataOmni.app/Contents/MacOS/dataomni mcp`.
-
-The real boundary is still a read-only database account: the app blocks writes, but not
-administrative functions such as `pg_terminate_backend`.
-
 ## Install
 
-Download a package from [Releases](https://github.com/dataomni-rs/DataOmni/releases):
+Download installers via our global CDN (`dl.dataomni.dev`, with `SHA256SUMS.txt` verification) on
+**[dataomni.dev/#install](https://dataomni.dev/#install)**, or use the
+[GitHub Releases mirror](https://github.com/dataomni-rs/DataOmni/releases):
 
 | Platform | Package |
 | --- | --- |
@@ -230,18 +270,20 @@ First-launch and platform notes:
 
 - **macOS**: official releases (`v1.2.1`+) are signed with an Apple Developer ID and notarized by Apple, so
   `DataOmni.app` opens directly without Gatekeeper quarantine workarounds. Installing via Homebrew Cask
-  (`brew install --cask dataomni-rs/tap/dataomni`) also links the `dataomni` CLI into `$(brew --prefix)/bin/dataomni`.
+  (`brew install --cask dataomni-rs/tap/dataomni`, served from `dl.dataomni.dev` with GitHub fallback)
+  also links the `dataomni` CLI into `$(brew --prefix)/bin/dataomni`.
   If upgrading once from an earlier ad-hoc signed build (`<= 1.2.0`), macOS Keychain will ask once per saved secret
   to authorize the Developer ID team; future signed updates reuse that authorization.
 - **Windows**: there is no Windows code-signing certificate yet; when SmartScreen says "Windows protected your PC",
   click "More info" → "Run anyway".
-- **Linux**: `sudo apt install ./DataOmni_*.deb` or `sudo dnf install ./DataOmni-*.rpm`. Saving
-  passwords needs an unlocked Secret Service (gnome-keyring on GNOME).
+- **Linux**: `sudo apt install ./DataOmni_*.deb` or `sudo dnf install ./DataOmni-*.rpm` (installs `/usr/bin/dataomni`).
+  Saving passwords needs an unlocked Secret Service (gnome-keyring on GNOME).
 
 The Oracle Instant Client (Basic Light) is bundled, so Oracle works without installing anything.
 macOS on Intel is not built yet. On Windows on ARM, the x64 package runs under emulation.
 
-The app checks for new versions at most once a day and never downloads or installs updates silently:
+The app checks for new versions at most once a day via `https://dl.dataomni.dev/latest.json` (falling
+back to GitHub Releases if unreachable) and never downloads or installs updates silently:
 standalone macOS (`.dmg`) and Windows (`.msi` / `-setup.exe`) installs (`v1.2.2`+) offer user-confirmed
 Ed25519-signed in-app upgrades, while Homebrew Cask installs provide a one-click
 `brew upgrade --cask dataomni` copy button.
@@ -269,11 +311,14 @@ bun run check      # lint, typecheck, frontend tests, cargo fmt / clippy / tests
 
 - **English Guides ([dataomni.dev](https://dataomni.dev))**:
   [Quickstart](https://dataomni.dev/docs/quickstart/),
+  [AI Headless Workflow](https://dataomni.dev/ai-workflow/),
+  [Grid & DuckDB Analytics](https://dataomni.dev/docs/workbench/),
   [Read-Only MCP Server](https://dataomni.dev/docs/mcp/),
   [Agent CLI](https://dataomni.dev/docs/cli/),
   [Database Guides](https://dataomni.dev/docs/databases/),
-  [Changelog](https://dataomni.dev/changelog/), and
-  [Privacy & Security](https://dataomni.dev/privacy/).
+  [Changelog](https://dataomni.dev/changelog/),
+  [Privacy & Security](https://dataomni.dev/privacy/), and
+  [Hosted SKILL.md](https://dataomni.dev/SKILL.md).
 - **Design & Chinese Manual**: [User manual](docs/user-manual.md) and
   [CLI / MCP design RFCs](rfcs/mcp-server.md) (Chinese).
 

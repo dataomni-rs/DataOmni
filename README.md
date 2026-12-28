@@ -1,17 +1,18 @@
-# DataOmni - 现代化的数据库管理工具
+# DataOmni — 原生轻量数据库客户端，AI 无头只读查库底座
 
-[English](README.en.md) | **中文** | [官网](https://dataomni.dev)
+[English](README.en.md) | **中文** | [官网](https://dataomni.dev/zh/) | [AI 无头查库](https://dataomni.dev/zh/ai-workflow/) | [使用文档](https://dataomni.dev/zh/docs/quickstart/) | [SKILL.md](https://dataomni.dev/SKILL.md)
 
 <div align="center">
 
-![DataOmni Logo](https://img.shields.io/badge/DataOmni-数据库管理工具-blue?style=for-the-badge&logo=database)
+![DataOmni Logo](https://img.shields.io/badge/DataOmni-原生数据库客户端-blue?style=for-the-badge&logo=database)
 ![Platform](https://img.shields.io/badge/已验证平台-macOS%20%7C%20Windows%20%7C%20Linux-green?style=for-the-badge)
 ![License](https://img.shields.io/badge/许可证-MIT-yellow?style=for-the-badge)
 
-**让数据操作变得简单高效**
+**Tauri 2 + Rust 原生覆盖 19 种 SQL 与 NoSQL 引擎、零明文密码。**
+**GUI 里配好测试库与 SSH 后即可关闭窗口，把无头 `dataomni` CLI + `SKILL.md` 或只读 MCP 交给 AI 自动查库——生产库（PROD）物理隐身。**
 
-[![Tauri](https://img.shields.io/badge/基于-Tauri-FFC131?style=flat-square&logo=tauri)](https://tauri.app/)
-[![React](https://img.shields.io/badge/前端-React-61DAFB?style=flat-square&logo=react)](https://reactjs.org/)
+[![Tauri](https://img.shields.io/badge/基于-Tauri%202-FFC131?style=flat-square&logo=tauri)](https://tauri.app/)
+[![React](https://img.shields.io/badge/前端-React%2018-61DAFB?style=flat-square&logo=react)](https://reactjs.org/)
 [![TypeScript](https://img.shields.io/badge/语言-TypeScript-3178C6?style=flat-square&logo=typescript)](https://www.typescriptlang.org/)
 [![Rust](https://img.shields.io/badge/后端-Rust-DE4D37?style=flat-square&logo=rust)](https://www.rust-lang.org/)
 
@@ -23,9 +24,33 @@
 
 ![DataOmni](images/zh/overview.png)
 
-*DataOmni 启动后的主界面展示*
+*DataOmni 主工作台：对象树、SQL 编辑器、多列排序、矩形拖拽框选与精确聚合状态栏*
 
 </div>
+
+## 🤖 AI 无头只读查库闭环（CLI + SKILL.md + stdio MCP）
+
+告别把数据库密码明文贴进 `.env` 或第三方 MCP 配置，也不用一边写代码一边挂着数据库客户端。DataOmni 把**可视化连接保险库**与**无头只读引擎**做进同一个已签名二进制里（详见官网专题页：[AI 无头查库工作流](https://dataomni.dev/zh/ai-workflow/)）：
+
+1. **GUI 里一次配好**：在界面配好 `DEV` / `TEST` / `STAGING` 连接与 SSH 跳板机，密码存系统钥匙串，手动开启「命令行与 Agent 访问 → 只读」（用钥匙串口令签发 HMAC-SHA256 凭证，手工改 `connections.json` 无法越权）。
+2. **直接关掉桌面窗口**：零常驻 GUI 内存，不依赖后台守护进程，口令绝不交给调用方。
+3. **交给 AI 安全查库**：把无头 `dataomni` CLI + `SKILL.md` 或标准 stdio MCP 交给 Claude Code、Codex、Cursor、Windsurf、Gemini CLI 或 Claude Desktop——**标为 `PROD` 的生产库物理隐身**，每条语句必过「方言只读词法闸门 + 数据库 `READ ONLY` 事务 `ROLLBACK`」双保险，写语句与 DDL 直接拒绝（`exit code 3`）。
+
+```bash
+# 路径 A：为终端 AI Agent 导出同版本 SKILL.md（也可直接 curl https://dataomni.dev/SKILL.md）
+mkdir -p ~/.claude/skills/dataomni
+dataomni guide > ~/.claude/skills/dataomni/SKILL.md
+
+# 路径 B：一键注册常驻 stdio MCP（13 个 readOnlyHint 工具，整次会话复用持久化 SSH 隧道）
+claude mcp add dataomni -- /Applications/DataOmni.app/Contents/MacOS/dataomni mcp
+# Codex CLI：codex mcp add dataomni -- /Applications/DataOmni.app/Contents/MacOS/dataomni mcp
+# Gemini CLI：gemini mcp add dataomni /Applications/DataOmni.app/Contents/MacOS/dataomni mcp
+# Linux 路径为 /usr/bin/dataomni；Windows NSIS 默认路径为 %LOCALAPPDATA%\DataOmni\dataomni.exe
+```
+
+- **全引擎只读能力**：关系库（PostgreSQL 系、MySQL 系、SQLite、DuckDB、ClickHouse、Oracle、可选达梦 DM8）支持 `connections`、`dictionary`（自动附入本地语义备注 `semantics/<id>.md`）、`schema`、`ddl`、`query`（支持 `--param` / `--param-null` / `--params-json` 绑定 `:name` 参数）、`explain`（不含 `ANALYZE`）、`profile`（内置 DuckDB 列画像，CLI 另支持 `--file` 离线画像本地文件）、`diff`（跨连接只读结构比对）、`export`（CSV / JSON / Parquet）、`backup`、`test`；MongoDB、Redis（仅放行服务端标为 `readonly` 的命令）、Neo4j（只读事务）与 Elasticsearch（方法 + 路径白名单）各有只读子命令（兼容旧前缀 `dataomni cli <command>`）。
+- **面向 Agent 的输出与审计**：管道调用自动输出紧凑单行纯 JSON（`schema: 1`，无 ANSI 转义码），交互终端自动缩进并语法高亮（支持 `--pretty`、`--compact` / `-c`、`--color`、`--no-color` 与 `NO_COLOR`）；退出码 `0–4` 明确区分「数据库报错 / 未授权或参数错 / 只读拦截 / 网络或钥匙串待放行」。每次调用留痕到 `dataomni-cli.log`（仅记首关键字、长度与 SHA-256，不记 SQL 原文与参数值），设置页「命令行与 Agent」内置各工具接入指引、`SKILL.md` 导出与只读审计日志查看器。
+- **MCP 文件隔离与安全边界**：`dataomni mcp` 刻意不包含 `export`、`backup`、`csv-preview` 与 `profile --file`，避免无 Shell 权限的客户端借道读写宿主机文件；SQL Server 因缺乏会话级只读事务兜底暂不开放。真正的纵深边界仍是给 Agent 配置最小权限的只读数据库账号（应用闸门挡得住写，挡不住 `pg_terminate_backend` 这类管理函数）。
 
 ## 🌟 特性
 
@@ -43,12 +68,12 @@
 
 #### 兼容性矩阵
 
-下表每一格都来自真库上跑完的冒烟用例（`src-tauri/tests/database_smoke.rs`，
-MySQL 一组 42 条、PostgreSQL 一组 39 条；只在设了专门的环境变量或特定服务端上才跑的几条另计），
-不是按协议兼容推断的。2026-10-16 全部重跑过一遍。用例里有几条按服务端版本跳过（比如服务端没有夹具要的类型），
+下表每一格都来自真实服务端实例上跑完的自动化冒烟用例（`src-tauri/tests/*_smoke.rs`，
+其中 `database_smoke.rs` 覆盖 MySQL 一组 42 条、PostgreSQL 一组 39 条，其余引擎各有独立冒烟套件），
+不是按协议兼容推断的。用例里有几条按服务端版本或可选环境变量跳过，
 跳过的也计入通过。「中止的语句在服务端也停下」「事务中途被服务端断开后恢复」这两条，几个库并发跑时偶尔超时，
 单独跑都过。
-连接表单里 MariaDB、TiDB、CockroachDB、KingbaseES 各有一个入口，填好各自的默认端口；存下来
+连接表单里 MariaDB、TiDB、CockroachDB、KingbaseES、Apache Doris 与 StarRocks 各有快捷入口，填好各自的默认端口；存下来
 的就是 MySQL / PostgreSQL 连接。
 
 | 服务端 | 版本 | 连接类型 | 结论 | 用例（通过 / 跳过 / 失败） |
@@ -227,6 +252,8 @@ MySQL 一组 42 条、PostgreSQL 一组 39 条；只在设了专门的环境变�
 
 ![Redis 工作区](images/zh/redis.png)
 
+![Neo4j Cypher 交互图画布](images/zh/neo4j.png)
+
 ### ⚡ 查询执行
 
 - SQL 编辑器，支持语法高亮
@@ -260,9 +287,14 @@ MySQL 一组 42 条、PostgreSQL 一组 39 条；只在设了专门的环境变�
 
 - 表格视图浏览表数据，服务端 LIMIT / OFFSET 分页并采用稳定排序
 - 排序与筛选都在数据库里执行，作用于整张表而不只是当前页；行数统计走同一个条件
-- 列可隐藏、拖宽（双击边界自适应）、冻结左侧若干列，行高三档
-- 复制单元格、矩形选区、整行、整列（⌘C / ⇧⌘C 含列名 / ⇧Space 整行 /
-  ⌥Space 整列，或右键菜单）
+- 类 Excel 网格交互（表数据视图与 SQL 查询结果共用）：
+  - **矩形拖拽框选与实时精确聚合栏**：左键拖拽框选连续单元格区域，底部状态栏实时计算格数、非空数、去重数及纯数值列的精确 `BigInt` 求和 / 均值 / 最小 / 最大值（点击任一指标即复制）
+  - **右键快筛与网格内查找（`⌘F` / `Ctrl+F`）**：右键单元格一键「筛选 = 当前值」「排除 ≠ 当前值」「仅看 / 排除 NULL」；网格内支持高亮跳转与 SQL 结果「仅看匹配行」即时过滤
+  - **宽表竖排详情 & 双行并排对比**：右键查看单行竖排详情（支持搜索与 JSON 格式化），框选相邻 2 行可并排高亮差异列
+  - **多列排序、拖拽换列与列宽自由调节**：点击整段列头排序、`Shift+点击` 组合多列排序、水平拖动列头重排列顺序；高可见度列边界把手支持拖拽至 `2400px` 及双击按最长内容自适应展开
+  - **批量安全填充（表数据视图）**：框选多行后 `⌘D` / `Ctrl+D` 向下填充或批量置 `NULL`（自动跳过键列、生成列与非空列），全部变更进入待提交队列
+- 列可隐藏、冻结左侧若干列，行高三档
+- 工具栏一键复制分割按钮与整列快捷操作：SQL 查询结果与表数据工具栏「导出」左侧提供「复制」分割按钮（主点击一键复制全部已查出结果或当前页，下拉支持 `TSV` / `CSV` / `JSON` / `Markdown 表格` / 单表 `INSERT SQL`）；导出弹窗同步支持「复制到剪贴板」（内置 `10,000` 行与 `5 MiB` 体积护栏）；列头与单元格右键支持复制整列为按方言转义的 SQL `IN (…)` 列表及选列 / `DISTINCT` 导出，亦支持 `⌘C` / `⇧⌘C` / `⇧Space` / `⌥Space` 复制选区、整行与整列
 - NULL、空字符串、纯空白和二进制在网格里互相区分得开——这四种在朴素表格里
   都是一块空白，而它们在 WHERE 条件里行为完全不同
 - BigInt、Decimal 保持精度，时间类型保留时区语义
@@ -352,7 +384,9 @@ MySQL 一组 42 条、PostgreSQL 一组 39 条；只在设了专门的环境变�
 
 > 尚未实现：筛选的 OR / IN。
 
-![表数据编辑](images/zh/table-edit.png)
+![表数据编辑与双行对比](images/zh/table-edit.png)
+
+![内置 DuckDB 列级数据画像](images/zh/analytics.png)
 
 ![ER 关系图](images/zh/er-diagram.png)
 
@@ -386,25 +420,6 @@ MySQL 一组 42 条、PostgreSQL 一组 39 条；只在设了专门的环境变�
 - 生产 / 预发连接常驻文字标识，不只靠颜色区分
 
 > 尚未实现：权限层面的写保护。
-
-### 🤖 命令行与 Agent
-
-`dataomni` 独立无头命令行（兼容旧前缀 `dataomni cli <command>`）让终端和 AI Agent（Claude Code、Codex、Cursor 之类）只读地用你在应用里配好的连接，无需先启动桌面界面，口令绝不交给调用方：
-
-- 哪个连接能用由你在连接设置里定（「命令行与 Agent 访问」：关 / 只读，默认关）；生产连接一律看不见，
-  命令行上没有任何参数能放宽。只改 `connections.json` 开不了门：开放凭证绑在连接自己的口令上
-- 关系库（PostgreSQL 系、MySQL 系、SQLite、DuckDB、ClickHouse、Oracle）：`query`（支持 `--param` / `--param-null` / `--params-json` 绑定 `:name` 参数）、`explain`（不带 ANALYZE）、
-  `schema`、`ddl`、`diff`（跨连接只读结构比对，支持 JSON / Markdown，不执行 DDL）、整库数据字典 `dictionary`（自动附入本地连接级业务语义备注 `semantics/<id>.md`）、`profile`（内置 DuckDB 列画像，CLI 另支持 `--file` 画像本地文件）、`export`（CSV / JSON / Parquet）、`backup`、`test`（连不上时带诊断）。
-  只放行一条读语句，并在数据库自己的只读事务 / 只读打开里执行、以回滚结束
-- MongoDB、Redis、Neo4j、Elasticsearch 各有只读的命令：Redis 只跑服务器标了 `readonly` 的命令，
-  Neo4j 只跑服务器判为读的查询并在读模式事务里执行，ES 按方法加路径的白名单
-- 交互终端下 JSON 与 Markdown 自动格式化并着色高亮，管道重定向或指定 `-c` / `--compact` 时回退为紧凑纯 JSON（支持 `--pretty`、`--color`、`--no-color` 与 `NO_COLOR`）；退出码区分「数据库报错 / 参数错 / 被拒 / 连不上」；`dataomni guide`（与官网托管的 [`https://dataomni.dev/SKILL.md`](https://dataomni.dev/SKILL.md) 同源）打印一份给 Agent 读的 Skill 指南
-- 每次调用留痕（`dataomni-cli.log`），记语句的首关键字、长度与 SHA-256，不记 SQL 原文与参数值；设置页「命令行与 Agent」内置 Claude Code / Claude Desktop / Cursor 一键接入配置、`SKILL.md` 导出与不可篡改的只读审计日志查看器
-- 不能跑 shell 的 Agent（Claude Desktop 之类）用 `dataomni mcp`：同一套只读命令包成 stdio 上的 MCP 服务，常驻进程内自动复用 SSH 隧道，工具与命令一一对应、走同一道权限门；严禁暴露本机文件读写（不含 `export`、`backup`、`csv-preview` 与 `profile --file`）。
-  例：`claude mcp add dataomni -- /Applications/DataOmni.app/Contents/MacOS/dataomni mcp`
-
-真正的边界仍是给 Agent 用一个只读的数据库账号：应用的门挡得住写，挡不住 `pg_terminate_backend` 这类
-不改数据的管理函数。SQL Server 还没有会话级只读，暂不开放。
 
 ### 🎨 界面
 
@@ -444,14 +459,14 @@ Windows 暂无代码签名证书。Linux 包要求 glibc 2.34 以上（Ubuntu 22
 
 ### 安装方式
 
-安装包在 [Releases](https://github.com/dataomni-rs/DataOmni/releases)。
+推荐前往 **[官网下载页](https://dataomni.dev/zh/#install)** 通过全球 CDN（`dl.dataomni.dev`）直连下载（含 `SHA256SUMS.txt` 校验，中国大陆网络友好），亦可从 [GitHub Releases](https://github.com/dataomni-rs/DataOmni/releases) 备用源获取。
 
 - **macOS（Apple Silicon，macOS 12+）**：
-  - Homebrew：`brew install --cask dataomni-rs/tap/dataomni`（同时把内置命令行软链到 `$(brew --prefix)/bin/dataomni`；有新版本时应用内横幅提供一键复制 `brew upgrade --cask dataomni`）
-  - 手动安装：下载 `DataOmni_<版本>_aarch64.dmg` 拖入「应用程序」即可直接打开（已签名公证，无需手动清除隔离标记；`1.2.2` 起支持经 Ed25519 签名校验的应用内确认升级）。
+  - Homebrew：`brew install --cask dataomni-rs/tap/dataomni`（优先经 `dl.dataomni.dev` 下载，同时把内置命令行软链到 `$(brew --prefix)/bin/dataomni`；有新版本时应用内横幅提供一键复制 `brew upgrade --cask dataomni`）
+  - 手动安装：下载 `DataOmni_<版本>_aarch64.dmg` 拖入「应用程序」即可直接打开（已签名公证，无需手动清除隔离标记；`1.2.2` 起支持经 Ed25519 签名校验的应用内确认升级，`1.4.2` 起优先走 `dl.dataomni.dev` 并自动回退 GitHub Releases）。
   - 从 `1.2.0` 及更早的未签名版本首次升上来时，由于代码身份从无签名切换为固定团队签名，第一次读取旧版存过的钥匙串密码会询问一次授权（输入开机密码点「始终允许」）；此后同团队签名的后续升级不再重复询问
-- **Windows**：暂无代码签名证书，SmartScreen 提示「Windows 已保护你的电脑」时点「更多信息 → 仍要运行」；已安装版本（`1.2.2` 起）支持经 Ed25519 签名校验的应用内确认升级
-- **Linux**：`sudo apt install ./DataOmni_*.deb` 或 `sudo dnf install ./DataOmni-*.rpm`，依赖（含 Oracle 要的 libaio）自动带上
+- **Windows**：暂无代码签名证书，SmartScreen 提示「Windows 已保护你的电脑」时点「更多信息 → 仍要运行」；已安装版本（`1.2.2` 起）支持经 Ed25519 签名校验的双源应用内确认升级
+- **Linux**：`sudo apt install ./DataOmni_*.deb` 或 `sudo dnf install ./DataOmni-*.rpm`，依赖（含 Oracle 要的 libaio）自动带上，并自动安装 `/usr/bin/dataomni`
 
 #### 从源码构建
 
@@ -511,9 +526,17 @@ psql -h HOST -U USER -d dataomni_demo -f examples/sample-schema.postgres.sql
 
 ## 📖 使用指南
 
-完整的使用说明见 **[用户手册](docs/user-manual.md)**：连接（TLS、SSH 隧道、环境）、
-写 SQL 与执行、事务、执行计划、编辑表数据、改表结构、导入导出、ER 关系图、
-查询历史、设置、快捷键与常见问题。
+- **官网中文文档（[dataomni.dev/zh/](https://dataomni.dev/zh/)）**：
+  [快速上手与安全连接](https://dataomni.dev/zh/docs/quickstart/) ·
+  [AI 无头查库工作流](https://dataomni.dev/zh/ai-workflow/) ·
+  [网格与 DuckDB 分析](https://dataomni.dev/zh/docs/workbench/) ·
+  [只读 MCP 服务](https://dataomni.dev/zh/docs/mcp/) ·
+  [命令行 CLI 参考](https://dataomni.dev/zh/docs/cli/) ·
+  [数据库方言指南](https://dataomni.dev/zh/docs/databases/) ·
+  [版本更新记录](https://dataomni.dev/zh/changelog/) ·
+  [隐私与数据安全](https://dataomni.dev/zh/privacy/) ·
+  [托管版 SKILL.md](https://dataomni.dev/SKILL.md)
+- **仓库完整手册**：**[用户手册](docs/user-manual.md)**（连接、TLS、SSH 隧道、SQL 与事务、执行计划、表格编辑、改表结构、导入导出、ER 图、查询历史、设置与常见问题）。
 
 ## 🛠️ 技术栈
 
@@ -557,7 +580,8 @@ DataOmni/
 │   └── Cargo.toml         # Rust依赖
 ├── docs/                  # 用户手册
 ├── rfcs/                  # 设计说明与评估
-├── scripts/               # 打包与安装脚本
+├── site/                  # 官网 dataomni.dev 静态站点生成器（纯 Rust）
+├── scripts/               # 打包、镜像同步与安装脚本
 ├── TODOs.md               # 进度、取舍与验证记录
 └── README.md              # 项目说明
 ```
@@ -900,7 +924,7 @@ v0.3 只差 Windows 安装验证，所以这一版**不提供 Windows 安装包*
 
 ## 📞 联系我们
 
-- **官方网站**: [dataomni.dev](https://dataomni.dev)
+- **官方网站**: [dataomni.dev/zh/](https://dataomni.dev/zh/)（[English](https://dataomni.dev)）
 - **项目主页**: [GitHub](https://github.com/dataomni-rs/DataOmni)
 - **问题反馈**: [Issues](https://github.com/dataomni-rs/DataOmni/issues)
 - **功能建议**: [Discussions](https://github.com/dataomni-rs/DataOmni/discussions)
@@ -909,7 +933,7 @@ v0.3 只差 Windows 安装验证，所以这一版**不提供 Windows 安装包*
 
 <div align="center">
 
-**DataOmni** - 让数据操作变得简单高效
+**DataOmni** — 原生轻量数据库客户端，AI 无头只读查库底座
 
 ⭐ 如果这个项目对您有帮助，请给我们一个星标！
 
