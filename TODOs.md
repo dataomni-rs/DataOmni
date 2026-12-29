@@ -78,9 +78,10 @@
   - [ ] WinGet（已提首单 PR：`microsoft/winget-pkgs#481999`，2026-12-28 核查仍为 `OPEN`、`Azure-Pipeline-Passed` / `Validation-Completed`，等待上游社区 moderator 人工合入）：首单未合入前不重复开第二单；合入后运行 `scripts/winget-manifest.sh` 提交最新稳定版，分别在 `README.md` / `README.en.md` 与 `site/`（独立 PR）补上 `winget install DataOmni.DataOmni`，并在下次发版时对齐 `src-tauri/tauri.conf.json` 的 `bundle.publisher`。
   - [ ] 上游 `Homebrew/homebrew-cask`：待 `dataomni.dev` 域名注册满 30 天且主仓星标达标（他人提 ≥75 / 维护者自提 ≥225）后，将 `packaging/homebrew/Casks/dataomni.rb` 原样提交至官方核心库。
   - [ ] Windows 代码签名评估：结合 Windows 用户反馈评估接入 Azure Trusted Signing 云端签名消除 SmartScreen 首次运行提示。
-  - [ ] 生态目录按准入门槛分批投稿（规范与合规文案已归档 `packaging/directories/README.md`，`d907c08` 已补齐根目录 `glama.json`、CI 免编译豁免与 `v1.3.0` 13 项 MCP 工具元数据，待对外提交）：
-    - 零星标渠道（已就绪）：`Glama.ai` 认领 → `punkpeye/awesome-mcp-servers`（替代已停收社区 README PR 的 `modelcontextprotocol/servers`）、官方 MCP Registry（`registry.modelcontextprotocol.io`）/ Smithery、`chrysler-stone/awesome-tauri-apps`（替代已移除应用区的 `tauri-apps/awesome-tauri`）；
-    - 星标门禁渠道：待主仓 `> 50 stars` 后按 `[dataomni-rs/DataOmni]` 规范提交 `rust-unofficial/awesome-rust`。
+  - [ ] 生态目录按准入门槛分批投稿（规范与合规文案已归档 `packaging/directories/README.md`，`d907c08` 已补齐根目录 `glama.json`、CI 免编译豁免与 `v1.3.0` 13 项 MCP 工具元数据）：
+    - [x] `Glama.ai`（`https://glama.ai/mcp/servers/dataomni-rs/DataOmni`）：2026-12-29 审核通过、维护者认领并发布 `0.1.0`（`debian:trixie-slim` + `DataOmni_1.4.2_amd64.deb` + `mcp-proxy -- /usr/bin/dataomni mcp`），13 项只读工具全部通过自动化检测并获评 `A` License / `A` Quality / `B` Maintenance；已在 `README.md` 与 `README.en.md` 补齐 Glama 专节、官方卡片/评分徽章与 MCP Inspector 反链。
+    - [-] 零星标外部目录进行中：`chrysler-stone/awesome-tauri-apps#170`（`OPEN`）、`punkpeye/awesome-mcp-servers`（依赖上方 Glama 徽章与 README 反链投稿）；官方 MCP Registry（`registry.modelcontextprotocol.io`）/ Smithery 留待后续 `.mcpb` 评估；
+    - [ ] 星标门禁渠道：待主仓 `> 50 stars` 后按 `[dataomni-rs/DataOmni]` 规范提交 `rust-unofficial/awesome-rust`。
 
 ### 第四阶段（M）：可选驱动解耦、国产库扩展与商店沙盒变体（按条件触发）
 

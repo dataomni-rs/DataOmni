@@ -79,6 +79,15 @@ claude mcp add dataomni -- /Applications/DataOmni.app/Contents/MacOS/dataomni mc
   For defense in depth, pair DataOmni with a least-privilege read-only database user (app gates
   block writes, not administrative functions such as `pg_terminate_backend`).
 
+### Glama MCP Server Listing
+
+[![DataOmni MCP server – quality and maintenance score on Glama](https://glama.ai/mcp/servers/dataomni-rs/DataOmni/badges/card.svg)](https://glama.ai/mcp/servers/dataomni-rs/DataOmni)
+
+DataOmni is listed and maintainer-verified on the [Glama MCP server directory](https://glama.ai/mcp/servers/dataomni-rs/DataOmni) (all 13 read-only tools introspected). Before installing, you can:
+
+- browse the server's tools and check its quality score
+- test the server online using [MCP Inspector](https://glama.ai/mcp/inspector)
+
 ## Compatibility
 
 Every row below comes from automated smoke tests run against real server instances
