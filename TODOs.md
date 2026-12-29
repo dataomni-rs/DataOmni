@@ -61,8 +61,10 @@
     1. SQLite 经后端 `sqlx_pool` 打开、对象树与结构页读取、编辑预览提交、多连接独立关闭、不存在路径不误建空文件；
     2. 开启严格 CSP 后，SQL 编辑器、ER 图 PNG 导出、MongoDB / Redis / Neo4j / Elasticsearch 四大工作区及更新检查正常，`dataomni.log` 零 CSP 报错；
     3. 打包二进制执行 `dataomni mcp` 经 stdio 跑通只读查询、写语句 `refused` 与 `PROD` 连接 `not_found`。
-- [ ] V2 持续真库回归（Nightly Smoke）四周稳态收口（承接 `v1.2` `V3` / `QT3`）
+- [-] V2 持续真库回归（Nightly Smoke）四周稳态收口（承接 `v1.2` `V3` / `QT3`）
   - 跟踪 `.github/workflows/nightly-databases.yml` 连续四周定时运行记录；按服务端真实能力裁剪兼容库上的不支持类型夹具（如 CockroachDB / openGauss 的 `INT[][]`、`XML`），确保「绿 = 正常，红 = 真实退化」。
+  - 定时回归跟踪（2026-12-29 审计）：MongoDB / Redis / Neo4j / Elasticsearch / ClickHouse 连续 6 周零假红；`2026-11-23`（`45165999809`）6/6 全绿后，`11-30 / 12-07 / 12-14 / 12-21` 四次定时仅 SQL Server 命中同一条真实退化（`H11/B6` `56ba814` 复用带 `LOCK_TIMEOUT 5000` 空闲连接），经 `ed5c187` 修复后 `12-22` 含 Oracle 23ai 手动全量（`51003004853`）7/7 与 `12-28` 定时（`52277473747`）6/6 全绿；待修复后再连续 3 周周一全绿（`2027-01-04`、`01-11`、`01-18`）满四周即收口 `[x]`。
+  - 兼容库夹具收口（`EG7` `1081270` + `db0e26d`）：TiDB / OceanBase 已在 `EG7` 收口；`db0e26d` 放宽 `active_sessions.rs` PostgreSQL/openGauss 会话 PID 至正 `i64`（修复 openGauss 64 位线程 PID 终止失败）并按服务端真实能力裁剪 `postgres_exported_inserts_carry_every_value_back`（PG 27 列、openGauss PG/A 双模式 26 列、CockroachDB v25.2 20 列并反向钉住 `INT[][]`/`XML`）及收口 CockroachDB 临时表、`INT4` 绑定参数、`pg_stat_activity` 空桩与空闲事务超时夹具；已在 `cu` 真库复测 PostgreSQL 16.15（43/43）、openGauss-lite 5.0.3 PG 模式（43/43；A 模式定向复测全绿）与 CockroachDB v25.2.0（43/43），默认/`--no-default-features` 双特性 `clippy -D warnings` 及单测（547 / 529）全绿。
 
 ### 第三阶段（U）：应用内签名平滑更新与全渠道分发合规
 

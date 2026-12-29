@@ -263,18 +263,24 @@ async fn postgres_supports_basic_read_write() {
     .await
     .expect("connect to PostgreSQL smoke database");
 
-  sqlx::query("CREATE TEMP TABLE smoke_test (id INTEGER PRIMARY KEY, value TEXT NOT NULL)")
+  // 用真表而非 TEMP TABLE：CockroachDB 默认未开实验性临时表，且与其余冒烟用例保持一致；
+  // 显式用 INT4：CockroachDB 的 INTEGER 默认是 INT8
+  sqlx::query("DROP TABLE IF EXISTS dataomni_smoke_basic")
+    .execute(&pool)
+    .await
+    .expect("drop leftover PostgreSQL smoke table");
+  sqlx::query("CREATE TABLE dataomni_smoke_basic (id INT4 PRIMARY KEY, value TEXT NOT NULL)")
     .execute(&pool)
     .await
     .expect("create PostgreSQL smoke table");
-  sqlx::query("INSERT INTO smoke_test (id, value) VALUES ($1, $2)")
+  sqlx::query("INSERT INTO dataomni_smoke_basic (id, value) VALUES ($1, $2)")
     .bind(1_i32)
     .bind("ready")
     .execute(&pool)
     .await
     .expect("insert PostgreSQL smoke row");
 
-  let value: String = sqlx::query_scalar("SELECT value FROM smoke_test WHERE id = $1")
+  let value: String = sqlx::query_scalar("SELECT value FROM dataomni_smoke_basic WHERE id = $1")
     .bind(1_i32)
     .fetch_one(&pool)
     .await
@@ -284,10 +290,11 @@ async fn postgres_supports_basic_read_write() {
 
   let result = execute_query(
     &DbPool::Postgres(pool.clone()),
-    "UPDATE smoke_test SET value = 'updated' WHERE id = 1 RETURNING value",
+    "UPDATE dataomni_smoke_basic SET value = 'updated' WHERE id = 1 RETURNING value",
   )
   .await
   .expect("execute PostgreSQL returning query");
+  sqlx::query("DROP TABLE IF EXISTS dataomni_smoke_basic").execute(&pool).await.ok();
   assert_single_row_result(result, "value", "updated");
 
   assert_query_times_out(
@@ -335,15 +342,27 @@ async fn postgres_supports_basic_read_write() {
     ],
   );
 
+  let cockroach = is_cockroach(&pool).await;
+  if cockroach {
+    sqlx::query("DROP TABLE IF EXISTS transaction_binding_test").execute(&pool).await.ok();
+  }
+  let create_tx_table = if cockroach {
+    "CREATE TABLE transaction_binding_test (value TEXT NOT NULL)"
+  } else {
+    "CREATE TEMP TABLE transaction_binding_test (value TEXT NOT NULL)"
+  };
   assert_transaction_binding(
     &QuerySessionState::default(),
     "postgres-session",
     &url,
-    &DbPool::Postgres(pool),
-    "CREATE TEMP TABLE transaction_binding_test (value TEXT NOT NULL)",
+    &DbPool::Postgres(pool.clone()),
+    create_tx_table,
     "INSERT INTO transaction_binding_test (value) VALUES ('pending')",
   )
   .await;
+  if cockroach {
+    sqlx::query("DROP TABLE IF EXISTS transaction_binding_test").execute(&pool).await.ok();
+  }
 }
 
 /// 同一条连接上，表结构变了之后再跑同一句 `SELECT *`。sqlx 按 SQL 原文缓存预备语句，
@@ -1080,8 +1099,12 @@ async fn postgres_decodes_common_column_types() {
     .await
     .expect("connect to PostgreSQL smoke database");
 
+  sqlx::query("DROP TABLE IF EXISTS dataomni_type_coverage")
+    .execute(&pool)
+    .await
+    .expect("drop leftover PostgreSQL type coverage table");
   sqlx::query(
-    "CREATE TEMP TABLE type_coverage (
+    "CREATE TABLE dataomni_type_coverage (
        col_smallint SMALLINT,
        col_int INTEGER,
        col_bigint BIGINT,
@@ -1116,7 +1139,7 @@ async fn postgres_decodes_common_column_types() {
   .expect("create PostgreSQL type coverage table");
 
   sqlx::query(
-    "INSERT INTO type_coverage VALUES (
+    "INSERT INTO dataomni_type_coverage VALUES (
        -1, 2147483647, 9223372036854775807,
        12345678901234.5678, 10.50, 10.00, 10000, 0, 0.00000001, 1.5, 2.5, true,
        'chr', 'varchar', 'text',
@@ -1132,9 +1155,11 @@ async fn postgres_decodes_common_column_types() {
   .await
   .expect("insert PostgreSQL type coverage row");
 
-  let result = execute_query(&DbPool::Postgres(pool.clone()), "SELECT * FROM type_coverage")
-    .await
-    .expect("decode every PostgreSQL column type");
+  let result =
+    execute_query(&DbPool::Postgres(pool.clone()), "SELECT * FROM dataomni_type_coverage")
+      .await
+      .expect("decode every PostgreSQL column type");
+  sqlx::query("DROP TABLE IF EXISTS dataomni_type_coverage").execute(&pool).await.ok();
   let col_date = if date_is_timestamp(&pool).await {
     ("col_date", "datetime", "2026-09-20 00:00:00")
   } else {
@@ -6993,7 +7018,7 @@ async fn postgres_session_recovers_after_the_server_drops_it_mid_transaction() {
   assert_session_recovers_after_the_server_drops_it(
     &pool,
     &url,
-    "SET LOCAL idle_in_transaction_session_timeout = '1s'",
+    "SET LOCAL idle_in_transaction_session_timeout = '2s'",
     "INSERT INTO om_dropped VALUES (1)",
     "SELECT count(*)::text AS n FROM om_dropped",
     is_cockroach(raw).await,
@@ -7116,34 +7141,248 @@ async fn postgres_exported_inserts_carry_every_value_back() {
   };
   let pool =
     PgPoolOptions::new().max_connections(1).connect(&url).await.expect("connect to PostgreSQL");
-  // 这组类型照 PostgreSQL 本身列的，CockroachDB 没有多维数组、money、xml、point、区间类型，openGauss-lite
-  // 没编 libxml，建表都报 0A000。所以这两家上导出 INSERT 的逐类型往返没有覆盖；
-  // 重估条件：有人从它们导出后值对不上
-  if is_cockroach(&pool).await || is_opengauss(&pool).await {
-    return;
+  let cockroach = is_cockroach(&pool).await;
+  let opengauss = is_opengauss(&pool).await;
+  // 按服务端真实能力裁剪不支持的列（V2）：
+  // - PostgreSQL：全量 27 列原样覆盖；
+  // - openGauss：仅在未编入 libxml（如 openGauss-lite）时跳过 XML，其余 26 列（PG/A 双模式）全量往返；
+  // - CockroachDB v25.2：跳过服务端未实现的 7 种类型（INT[][]、MONEY、CIDR、MACADDR、INT4RANGE、POINT、XML），
+  //   其余 20 列全量往返，并钉住未实现类型仍被拒绝以防后续静默漏测。
+  let xml_supported = if cockroach {
+    for unsupported in ["grid INT[][]", "x2 XML"] {
+      let refused =
+        sqlx::query(&format!("CREATE TABLE om_round_probe ({unsupported})")).execute(&pool).await;
+      assert!(refused.is_err(), "CockroachDB 已支持 {unsupported}，请回来启用对应导出往返列");
+    }
+    false
+  } else if opengauss {
+    sqlx::query("SELECT '<a/>'::xml").execute(&pool).await.is_ok()
+  } else {
+    true
+  };
+  // openGauss A 模式（Oracle 兼容，`ora_input_emptystr_isnull`）会把 SQL 里的空串字面量 `''`
+  // 折成 NULL：空位串 `B''` 导出为通用字符串字面量 `''` 后回灌必变 NULL，改用 `B'0'` 测 1 位值；
+  // PostgreSQL / CockroachDB / openGauss PG 模式仍保留 `B''` 测空位串往返。
+  let empty_string_is_null = opengauss
+    && sqlx::query_scalar::<_, bool>("SELECT '' IS NULL").fetch_one(&pool).await.unwrap_or(false);
+
+  struct ExportColumn {
+    ddl: &'static str,
+    row1: &'static str,
+    row2: &'static str,
+    cockroach: bool,
+    needs_xml: bool,
   }
-  let columns = "id INT PRIMARY KEY, t TEXT, b BYTEA, words TEXT[], grid INT[][], n NUMERIC, \
-    x FLOAT8, r REAL, day DATE, at TIMESTAMP, atz TIMESTAMPTZ, span INTERVAL, cash MONEY, \
-    bits BIT VARYING(8), doc JSONB, raw JSON, id2 UUID, ip INET, net CIDR, mac MACADDR, \
-    range INT4RANGE, tv TSVECTOR, pt POINT, x2 XML, flag BOOLEAN, mood om_round_mood, tz TIMETZ";
+
+  let specs = [
+    ExportColumn {
+      ddl: "t TEXT",
+      row1: r"E'it''s C:\\temp\n第二行\t😀'",
+      row2: "''",
+      cockroach: true,
+      needs_xml: false,
+    },
+    ExportColumn {
+      ddl: "b BYTEA",
+      row1: r"'\x00ff275c'",
+      row2: r"'\x'",
+      cockroach: true,
+      needs_xml: false,
+    },
+    ExportColumn {
+      ddl: "words TEXT[]",
+      row1: r#"ARRAY['a"b', NULL, 'c\\d', '{x}', 'NULL', '']"#,
+      row2: "'{}'",
+      cockroach: true,
+      needs_xml: false,
+    },
+    ExportColumn {
+      ddl: "grid INT[][]",
+      row1: "'{{1,2},{3,4}}'",
+      row2: "NULL",
+      cockroach: false,
+      needs_xml: false,
+    },
+    ExportColumn {
+      ddl: "n NUMERIC",
+      row1: "'NaN'",
+      row2: "'-0.0010'",
+      cockroach: true,
+      needs_xml: false,
+    },
+    ExportColumn {
+      ddl: "x FLOAT8",
+      row1: "'-Infinity'",
+      row2: "'0'",
+      cockroach: true,
+      needs_xml: false,
+    },
+    ExportColumn {
+      ddl: "r REAL",
+      row1: "1.1",
+      row2: "'Infinity'",
+      cockroach: true,
+      needs_xml: false,
+    },
+    ExportColumn {
+      ddl: "day DATE",
+      row1: "'0044-03-15 BC'",
+      row2: "'infinity'",
+      cockroach: true,
+      needs_xml: false,
+    },
+    ExportColumn {
+      ddl: "at TIMESTAMP",
+      row1: "'infinity'",
+      row2: "'-infinity'",
+      cockroach: true,
+      needs_xml: false,
+    },
+    ExportColumn {
+      ddl: "atz TIMESTAMPTZ",
+      row1: "'2024-01-02 03:04:05.123456+08'",
+      row2: "'1970-01-01 00:00:00+00'",
+      cockroach: true,
+      needs_xml: false,
+    },
+    ExportColumn {
+      ddl: "span INTERVAL",
+      row1: "'1 year -2 mons 3 days 04:05:06.5'",
+      row2: "'0'",
+      cockroach: true,
+      needs_xml: false,
+    },
+    ExportColumn {
+      ddl: "cash MONEY",
+      row1: "1234.56",
+      row2: "0",
+      cockroach: false,
+      needs_xml: false,
+    },
+    ExportColumn {
+      ddl: "bits BIT VARYING(8)",
+      row1: "B'0101'",
+      row2: if empty_string_is_null { "B'0'" } else { "B''" },
+      cockroach: true,
+      needs_xml: false,
+    },
+    ExportColumn {
+      ddl: "doc JSONB",
+      row1: r#"'{"k": "a\"b\u00e9", "n": 1.50}'"#,
+      row2: "'null'",
+      cockroach: true,
+      needs_xml: false,
+    },
+    ExportColumn {
+      ddl: "raw JSON",
+      row1: r#"'{ "spaced" :  1 }'"#,
+      row2: "'[]'",
+      cockroach: true,
+      needs_xml: false,
+    },
+    ExportColumn {
+      ddl: "id2 UUID",
+      row1: "'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'",
+      row2: "NULL",
+      cockroach: true,
+      needs_xml: false,
+    },
+    ExportColumn {
+      ddl: "ip INET",
+      row1: "'192.168.0.1/24'",
+      row2: "'::1'",
+      cockroach: true,
+      needs_xml: false,
+    },
+    ExportColumn {
+      ddl: "net CIDR",
+      row1: "'10.0.0.0/8'",
+      row2: "'::/0'",
+      cockroach: false,
+      needs_xml: false,
+    },
+    ExportColumn {
+      ddl: "mac MACADDR",
+      row1: "'08:00:2b:01:02:03'",
+      row2: "NULL",
+      cockroach: false,
+      needs_xml: false,
+    },
+    ExportColumn {
+      ddl: "range INT4RANGE",
+      row1: "'[1,5)'",
+      row2: "'empty'",
+      cockroach: false,
+      needs_xml: false,
+    },
+    ExportColumn {
+      ddl: "tv TSVECTOR",
+      row1: "'a:1 fat cat'",
+      row2: "''",
+      cockroach: true,
+      needs_xml: false,
+    },
+    ExportColumn {
+      ddl: "pt POINT",
+      row1: "'(1.5,-2)'",
+      row2: "NULL",
+      cockroach: false,
+      needs_xml: false,
+    },
+    ExportColumn {
+      ddl: "x2 XML",
+      row1: "'<a>x &amp; y</a>'",
+      row2: "NULL",
+      cockroach: false,
+      needs_xml: true,
+    },
+    ExportColumn {
+      ddl: "flag BOOLEAN",
+      row1: "true",
+      row2: "false",
+      cockroach: true,
+      needs_xml: false,
+    },
+    ExportColumn {
+      ddl: "mood om_round_mood",
+      row1: "'it''s'",
+      row2: "'ok'",
+      cockroach: true,
+      needs_xml: false,
+    },
+    ExportColumn {
+      ddl: "tz TIMETZ",
+      row1: "'04:05:06+05:30'",
+      row2: "NULL",
+      cockroach: true,
+      needs_xml: false,
+    },
+  ];
+  let active: Vec<&ExportColumn> = specs
+    .iter()
+    .filter(|col| (!cockroach || col.cockroach) && (!col.needs_xml || xml_supported))
+    .collect();
+  let mut column_ddls = vec!["id INT4 PRIMARY KEY"];
+  let mut row1_values = vec!["1"];
+  let mut row2_values = vec!["2"];
+  let mut row3_values = vec!["3"];
+  for col in &active {
+    column_ddls.push(col.ddl);
+    row1_values.push(col.row1);
+    row2_values.push(col.row2);
+    row3_values.push("NULL");
+  }
+  let columns = column_ddls.join(", ");
+  let row1 = row1_values.join(", ");
+  let row2 = row2_values.join(", ");
+  let row3 = row3_values.join(", ");
   sqlx::raw_sql(&format!(
     "DROP TABLE IF EXISTS om_round_src, om_round_dst;
      DROP TYPE IF EXISTS om_round_mood;
      CREATE TYPE om_round_mood AS ENUM ('ok', 'it''s');
      CREATE TABLE om_round_src ({columns});
      CREATE TABLE om_round_dst ({columns});
-     INSERT INTO om_round_src VALUES
-       (1, E'it''s C:\\\\temp\\n第二行\\t😀', '\\x00ff275c', ARRAY['a\"b', NULL, 'c\\\\d', '{{x}}', 'NULL', ''],
-        '{{{{1,2}},{{3,4}}}}', 'NaN', '-Infinity', 1.1, '0044-03-15 BC', 'infinity',
-        '2024-01-02 03:04:05.123456+08', '1 year -2 mons 3 days 04:05:06.5', 1234.56, B'0101',
-        '{{\"k\": \"a\\\"b\\u00e9\", \"n\": 1.50}}', '{{ \"spaced\" :  1 }}',
-        'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', '192.168.0.1/24', '10.0.0.0/8', '08:00:2b:01:02:03',
-        '[1,5)', 'a:1 fat cat', '(1.5,-2)', '<a>x &amp; y</a>', true, 'it''s', '04:05:06+05:30'),
-       (2, '', '\\x', '{{}}', NULL, '-0.0010', '0', 'Infinity', 'infinity', '-infinity',
-        '1970-01-01 00:00:00+00', '0', 0, B'', 'null', '[]', NULL, '::1', '::/0', NULL, 'empty',
-        '', NULL, NULL, false, 'ok', NULL),
-       (3, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
-        NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)"
+     INSERT INTO om_round_src VALUES ({row1}), ({row2}), ({row3})"
   ))
   .execute(&pool)
   .await
@@ -7265,7 +7504,7 @@ async fn postgres_binds_editor_parameters_by_the_described_type() {
     "DROP TABLE IF EXISTS bp_smoke",
     "DROP TYPE IF EXISTS bp_smoke_mood",
     "CREATE TYPE bp_smoke_mood AS ENUM ('happy', 'sad')",
-    "CREATE TABLE bp_smoke (id int PRIMARY KEY, code varchar(10), tag uuid, at timestamptz, doc jsonb, mood bp_smoke_mood)",
+    "CREATE TABLE bp_smoke (id int4 PRIMARY KEY, code varchar(10), tag uuid, at timestamptz, doc jsonb, mood bp_smoke_mood)",
     "SET TIME ZONE 'Asia/Shanghai'",
   ] {
     run_with_params(connection, sql, vec![]).await.unwrap_or_else(|error| panic!("{sql}: {error:?}"));
@@ -7328,10 +7567,13 @@ async fn postgres_binds_editor_parameters_by_the_described_type() {
   .await
   .expect("two parameters");
   assert_eq!(ids(rows), vec![json!(1), json!(2)]);
-  let rows =
-    run_with_params(connection, "SELECT $1::int IS NULL AS missing", vec![serde_json::Value::Null])
-      .await
-      .expect("typed NULL");
+  let rows = run_with_params(
+    connection,
+    "SELECT $1::int4 IS NULL AS missing",
+    vec![serde_json::Value::Null],
+  )
+  .await
+  .expect("typed NULL");
   assert_eq!(rows[0]["missing"], json!(true));
 
   let error =
@@ -7352,7 +7594,7 @@ async fn postgres_binds_editor_parameters_by_the_described_type() {
   assert!(error.message.starts_with("DATAOMNI_PARAMETER_TYPE_UNSUPPORTED: 1 · INET"), "{error:?}");
   // 结果里有只能按文本读的列：带参数只能走扩展协议、按二进制读，说清楚而不是解码失败
   let error =
-    run_with_params(connection, "SELECT '10.0.0.1'::inet AS ip, $1::int AS n", vec![json!("1")])
+    run_with_params(connection, "SELECT '10.0.0.1'::inet AS ip, $1::int4 AS n", vec![json!("1")])
       .await
       .expect_err("inet 结果列读不了");
   assert_eq!(error.message, "DATAOMNI_PARAMETERS_TEXT_RESULTS");
@@ -7454,25 +7696,35 @@ async fn postgres_active_sessions_lists_current_and_terminates_peer() {
       sqlx::query(fallback).fetch_all(&pool).await.expect("fallback Postgres sessions query")
     }
   };
+  if is_cockroach(&pool).await {
+    // CockroachDB v25.2 的 `pg_stat_activity` 是空桩且未实现 `pg_terminate_backend`
+    // （会话管理走自带 `crdb_internal.cluster_sessions` + `CANCEL SESSION`）。
+    // 钉住现状：哪天它补齐了 PG 兼容会话函数，这两条会红提醒回来接上。
+    assert!(rows.is_empty(), "CockroachDB 的 pg_stat_activity 开始返回行了，回来启用完整断言");
+    let db_pool = DbPool::Postgres(pool);
+    let refused = execute_session_action(PoolRef::from(&db_pool), SessionAction::Terminate, "1")
+      .await
+      .expect_err("CockroachDB 未实现 pg_terminate_backend");
+    assert_eq!(refused.code.as_deref(), Some("42883"), "{refused:?}");
+    return;
+  }
   assert!(!rows.is_empty(), "应至少返回当前会话");
   let has_current = rows.iter().any(|row| row.get::<bool, _>("is_current"));
   assert!(has_current, "活跃会话列表应标出当前连接 (is_current = true)");
 
-  // 另建一条独立连接作为目标，验证非事务终止命令真正生效
+  // 另建一条独立连接作为目标，验证非事务终止命令真正生效；
+  // 统一转 text 读取以兼容 PostgreSQL `int4` 与 openGauss 64 位线程 `int8` PID
   let victim_pool =
     PgPoolOptions::new().max_connections(1).connect(&url).await.expect("connect victim");
-  let victim_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+  let victim_pid: String = sqlx::query_scalar("SELECT pg_backend_pid()::text")
     .fetch_one(&victim_pool)
     .await
     .expect("read victim pid");
   let db_pool = DbPool::Postgres(pool);
-  let result = execute_session_action(
-    PoolRef::from(&db_pool),
-    SessionAction::Terminate,
-    &victim_pid.to_string(),
-  )
-  .await
-  .expect("terminate victim backend");
+  let result =
+    execute_session_action(PoolRef::from(&db_pool), SessionAction::Terminate, &victim_pid)
+      .await
+      .expect("terminate victim backend");
   assert!(result.applied, "pg_terminate_backend 应返回 true: {result:?}");
 }
 
