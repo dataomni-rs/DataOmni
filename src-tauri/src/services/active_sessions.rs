@@ -309,9 +309,12 @@ fn parse_positive_u64(raw: &str) -> Result<u64, QueryError> {
   Ok(value)
 }
 
-fn parse_postgres_pid(raw: &str) -> Result<i32, QueryError> {
+/// 解析 PostgreSQL / openGauss 会话 PID。
+/// PostgreSQL 为 32 位进程号（`int4`），openGauss 多线程架构下 `pg_stat_activity.pid` 为 64 位线程号（`bigint`），
+/// 因此放宽到正 `i64`（仍严格拒绝 0、负数、空白与非数字字符）。
+fn parse_postgres_pid(raw: &str) -> Result<i64, QueryError> {
   let value = parse_positive_u64(raw)?;
-  i32::try_from(value).map_err(|_| QueryError::message(format!("{INVALID_SESSION_ID}: {raw}")))
+  i64::try_from(value).map_err(|_| QueryError::message(format!("{INVALID_SESSION_ID}: {raw}")))
 }
 
 /// 解析 Oracle `sid,serial#`（`sid > 0`, `serial# >= 0`，两段均为纯数字）。
@@ -360,16 +363,17 @@ pub async fn execute_session_action<'a>(
     }
     PoolRef::Sqlx(DbPool::Postgres(pool)) => {
       let pid = parse_postgres_pid(session_id)?;
-      let (query, statement) = match action {
-        SessionAction::Cancel => {
-          ("SELECT pg_cancel_backend($1)", format!("SELECT pg_cancel_backend({pid})"))
-        }
-        SessionAction::Terminate => {
-          ("SELECT pg_terminate_backend($1)", format!("SELECT pg_terminate_backend({pid})"))
-        }
+      let statement = match action {
+        SessionAction::Cancel => format!("SELECT pg_cancel_backend({pid})"),
+        SessionAction::Terminate => format!("SELECT pg_terminate_backend({pid})"),
       };
-      let applied: bool =
-        sqlx::query_scalar(query).bind(pid).fetch_one(pool).await.map_err(QueryError::from)?;
+      // 不按二进制 $1 绑定 i32/i64：PostgreSQL 函数签名为 integer、openGauss 为 bigint；
+      // `pid` 已严校为纯正整数，直接按未定型整数字面量交由服务端解析，并禁用语句缓存防堆积。
+      let applied: bool = sqlx::query_scalar(&statement)
+        .persistent(false)
+        .fetch_one(pool)
+        .await
+        .map_err(QueryError::from)?;
       Ok(TerminateSessionResult { applied, statement })
     }
     PoolRef::SqlServer(pool) => {
@@ -510,7 +514,11 @@ mod tests {
     }
 
     assert_eq!(parse_postgres_pid("12345").expect("valid pid"), 12345);
-    assert!(parse_postgres_pid("99999999999999").is_err(), "超出 i32 的 PID 应被拒");
+    assert_eq!(
+      parse_postgres_pid("140577916773952").expect("valid 64-bit openGauss thread pid"),
+      140577916773952
+    );
+    assert!(parse_postgres_pid("9223372036854775808").is_err(), "超出 i64 的 PID 应被拒");
 
     assert_eq!(parse_oracle_session("128,4567").expect("valid oracle sid"), (128, 4567));
     assert_eq!(parse_oracle_session("1,0").expect("serial 0 allowed"), (1, 0));
