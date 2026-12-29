@@ -15,6 +15,7 @@
 [![React](https://img.shields.io/badge/前端-React%2018-61DAFB?style=flat-square&logo=react)](https://reactjs.org/)
 [![TypeScript](https://img.shields.io/badge/语言-TypeScript-3178C6?style=flat-square&logo=typescript)](https://www.typescriptlang.org/)
 [![Rust](https://img.shields.io/badge/后端-Rust-DE4D37?style=flat-square&logo=rust)](https://www.rust-lang.org/)
+[![DataOmni MCP server on Glama](https://glama.ai/mcp/servers/dataomni-rs/DataOmni/badges/score.svg)](https://glama.ai/mcp/servers/dataomni-rs/DataOmni)
 
 </div>
 
@@ -51,6 +52,15 @@ claude mcp add dataomni -- /Applications/DataOmni.app/Contents/MacOS/dataomni mc
 - **全引擎只读能力**：关系库（PostgreSQL 系、MySQL 系、SQLite、DuckDB、ClickHouse、Oracle、可选达梦 DM8）支持 `connections`、`dictionary`（自动附入本地语义备注 `semantics/<id>.md`）、`schema`、`ddl`、`query`（支持 `--param` / `--param-null` / `--params-json` 绑定 `:name` 参数）、`explain`（不含 `ANALYZE`）、`profile`（内置 DuckDB 列画像，CLI 另支持 `--file` 离线画像本地文件）、`diff`（跨连接只读结构比对）、`export`（CSV / JSON / Parquet）、`backup`、`test`；MongoDB、Redis（仅放行服务端标为 `readonly` 的命令）、Neo4j（只读事务）与 Elasticsearch（方法 + 路径白名单）各有只读子命令（兼容旧前缀 `dataomni cli <command>`）。
 - **面向 Agent 的输出与审计**：管道调用自动输出紧凑单行纯 JSON（`schema: 1`，无 ANSI 转义码），交互终端自动缩进并语法高亮（支持 `--pretty`、`--compact` / `-c`、`--color`、`--no-color` 与 `NO_COLOR`）；退出码 `0–4` 明确区分「数据库报错 / 未授权或参数错 / 只读拦截 / 网络或钥匙串待放行」。每次调用留痕到 `dataomni-cli.log`（仅记首关键字、长度与 SHA-256，不记 SQL 原文与参数值），设置页「命令行与 Agent」内置各工具接入指引、`SKILL.md` 导出与只读审计日志查看器。
 - **MCP 文件隔离与安全边界**：`dataomni mcp` 刻意不包含 `export`、`backup`、`csv-preview` 与 `profile --file`，避免无 Shell 权限的客户端借道读写宿主机文件；SQL Server 因缺乏会话级只读事务兜底暂不开放。真正的纵深边界仍是给 Agent 配置最小权限的只读数据库账号（应用闸门挡得住写，挡不住 `pg_terminate_backend` 这类管理函数）。
+
+### Glama MCP 目录与在线体验
+
+[![DataOmni MCP server – quality and maintenance score on Glama](https://glama.ai/mcp/servers/dataomni-rs/DataOmni/badges/card.svg)](https://glama.ai/mcp/servers/dataomni-rs/DataOmni)
+
+DataOmni 已收录于 [Glama MCP 服务器目录](https://glama.ai/mcp/servers/dataomni-rs/DataOmni)（维护者认领、13 个只读工具全部通过自动化检测）。在本地安装之前，你可以直接：
+
+- 浏览 13 个只读 MCP 工具的完整 Schema 与质量/维护评分
+- 使用 [MCP Inspector](https://glama.ai/mcp/inspector) 在线测试服务能力
 
 ## 🌟 特性
 
