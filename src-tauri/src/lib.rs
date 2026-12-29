@@ -20,7 +20,7 @@ pub fn configure_builder() -> tauri::Builder<tauri::Wry> {
   let builder = builder
     .menu(app_menu::build)
     .on_menu_event(|app, event| app_menu::handle_event(app, event.id().as_ref()));
-  builder
+  let builder = builder
     // 第一个装：后面的插件与 setup 里打的日志才进得了文件。
     // 一个文件上限 2 MB、写满轮转、只留最近两份：日志是给报缺陷时贴的，不是审计
     .plugin(
@@ -39,9 +39,15 @@ pub fn configure_builder() -> tauri::Builder<tauri::Wry> {
     )
     // 记住窗口大小与位置；默认在退出时保存、启动时恢复
     .plugin(tauri_plugin_window_state::Builder::default().build())
-    .plugin(tauri_plugin_dialog::init())
-    // 应用内签名更新（只由后端窄命令按渠道受控调用，不在 capabilities 向前端暴露 `updater:*`）
-    .plugin(tauri_plugin_updater::Builder::new().build())
+    .plugin(tauri_plugin_dialog::init());
+  // 应用内签名更新（只由后端窄命令按渠道受控调用，不在 capabilities 向前端暴露 `updater:*`；
+  // 企业离线发行版通过 `AppIdentity.allow_public_update_check = false` 物理不加载该插件）
+  let builder = if services::app_identity::app_identity().allow_public_update_check {
+    builder.plugin(tauri_plugin_updater::Builder::new().build())
+  } else {
+    builder
+  };
+  builder
     .manage(commands::app_commands::AppUpdateState::default())
     .manage(ConnectionServiceState::default())
     .manage(QueryCancellationState::default())
@@ -54,7 +60,11 @@ pub fn configure_builder() -> tauri::Builder<tauri::Wry> {
     .manage(commands::ai_commands::AiRequestRegistry::default())
     .setup(|app| {
       // 启动日志留着：窗口起不来时，这一行是唯一能说明进程到底跑没跑的证据
-      log::info!("DataOmni {} 启动", app.package_info().version);
+      log::info!(
+        "{} {} 启动",
+        services::app_identity::app_identity().product_name,
+        app.package_info().version
+      );
       // 安装包把 Instant Client 放在资源目录的 `instantclient` 下（见
       // `scripts/fetch-oracle-client.sh`）；只记下位置，第一次连 Oracle 时才加载
       use tauri::Manager;
@@ -204,7 +214,6 @@ pub fn run_with_context(builder: tauri::Builder<tauri::Wry>, context: tauri::Con
     Ok(app) => app,
     Err(error) => {
       log::error!("error while building tauri application: {error}");
-      eprintln!("error while building tauri application: {error}");
       std::process::exit(1);
     }
   };
