@@ -334,8 +334,9 @@
 
 定位：面向企业的收费版本（聚焦**国产信创数据库 + 云数据库企业认证 + 私有部署团队治理与审计**）；**严禁在开源 MIT 主仓开长期分支或引入云账号/遥测**，商业能力统一通过独立私有仓库/crate + Cargo feature 与独立控制面服务接入。
 
-- [-] ENT0 商业化前置核验：开源依赖许可证 `cargo-deny` 审计、双仓库私有 crate + Cargo feature 注入原型验证、明确首批商业化标杆场景（云库 IAM 包 vs 国产信创深度包）
-  - 许可证白名单（`ENT-01`）：已新增 `src-tauri/deny.toml` 锁定允许列表并经 `cargo deny --offline --manifest-path src-tauri/Cargo.toml check --show-stats licenses` 验证（`--all-features` 846 活跃 / 887 解析 crate + 前端 267 包，0 GPL/AGPL/SSPL，仅 5 组 `MPL-2.0`），移除 `MPL-2.0` 反向验证以退出码 `4` 拒绝；首批锚点定为「国产信创深度包」并在独立私有仓 `dataomni-enterprise` 推进。
+- [x] ENT0 商业化前置核验：开源依赖许可证 `cargo-deny` 审计、双仓库私有 crate + Cargo feature 注入原型验证、明确首批商业化标杆场景（云库 IAM 包 vs 国产信创深度包）
+  - 许可证白名单（`ENT-01` / `18e0280`）：新增 `src-tauri/deny.toml` 锁定允许列表并经 `cargo deny --offline --manifest-path src-tauri/Cargo.toml check --show-stats licenses` 验证（`--all-features` 846 活跃 / 887 解析 crate + 前端 267 包，0 GPL/AGPL/SSPL，仅 5 组 `MPL-2.0`），移除 `MPL-2.0` 反向验证以退出码 `4` 拒绝；首批锚点定为「国产信创深度包」并在独立私有仓 `dataomni-enterprise` 推进。
+  - 双仓构建解耦与进程级身份隔离（`ENT-02` `4b87cb4`、`ENT-03` `4d657a3`）：`lib.rs` 拆出 `configure_builder` / `run_with_context`、`build.rs` 加 `CARGO_PRIMARY_PACKAGE` 守卫、新增 `services/app_identity.rs` 收口 5 处硬编码并在离线模式下不加载 `tauri-plugin-updater` 且零发包短路更新检查；已在独立私有仓 `dataomni-enterprise`（`feat/mvp-foundation`）实测默认与 `--features odbc` 链接编译、离线零出网静态/运行态检查全绿，链接期 0 条 `duplicate symbol '__EMBED_INFO_PLIST'` 告警，开源侧全量前端（226 文件 2,557 测试）与三特性 Rust `clippy`/`test`（默认 553 / 无默认特性 535 + 隔离进程测试）全绿。
 - [ ] ENT1 开源核心最小扩展缝（仅在私有 crate 消费时落位）：窄接口 `CredentialProvider`、`PolicyGate`、`AuditSink`（开源默认零开销空实现，零行为变更）
 - [ ] ENT2 云数据库企业认证包（AWS RDS IAM / Azure Entra / GCP / 阿里云 RAM / Vault）+ 国产信创深度驱动包（OceanBase Oracle 模式 / GBase / 麒麟统信 arm64 离线签名包）与离线 Ed25519 企业 License
 - [ ] ENT3 轻量私有部署团队控制面（`dataomni-server`）：SSO（OIDC / SAML / LDAP / 企微钉钉飞书）、集中连接目录与 RBAC、共享模板/业务语义词典、集中不可篡改审计日志
