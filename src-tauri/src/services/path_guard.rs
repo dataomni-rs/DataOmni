@@ -6,7 +6,7 @@
 //! - 指向保留目录的已有或悬空符号链接
 //! - 跨平台日志目录不在配置目录下（如 macOS `~/Library/Logs/com.dataomni.app`）
 
-use crate::services::connection_service::{app_config_dir, APP_IDENTIFIER};
+use crate::services::app_identity::{app_identity, AppIdentity};
 use std::path::{Component, Path, PathBuf};
 
 /// 路径落在应用自己的配置或日志保留目录里。数据里带的是那条路径
@@ -14,8 +14,11 @@ pub const PATH_RESERVED: &str = "DATAOMNI_PATH_RESERVED";
 
 const MAX_SYMLINK_DEPTH: usize = 16;
 
-/// 收集当前平台下所有受保护的应用内部目录（配置目录 + 日志目录）。
-pub fn reserved_directories(app_handle: Option<&tauri::AppHandle>) -> Vec<PathBuf> {
+/// 收集指定应用身份与平台下所有受保护的内部目录（配置目录 + 日志目录）。
+pub fn reserved_directories_for(
+  identity: &AppIdentity,
+  app_handle: Option<&tauri::AppHandle>,
+) -> Vec<PathBuf> {
   let mut dirs = Vec::new();
   let mut push_unique = |candidate: PathBuf| {
     let normalized = resolve_for_comparison(&candidate);
@@ -24,15 +27,11 @@ pub fn reserved_directories(app_handle: Option<&tauri::AppHandle>) -> Vec<PathBu
     }
   };
 
-  if let Some(config) = app_config_dir() {
+  if let Some(config) = identity.config_dir() {
     push_unique(config);
   }
-  #[cfg(target_os = "macos")]
-  if let Some(home) = dirs::home_dir() {
-    push_unique(home.join("Library").join("Logs").join(APP_IDENTIFIER));
-  }
-  if let Some(data_local) = dirs::data_local_dir() {
-    push_unique(data_local.join(APP_IDENTIFIER).join("logs"));
+  if let Some(logs) = identity.log_dir() {
+    push_unique(logs);
   }
   if let Some(app) = app_handle {
     use tauri::Manager;
@@ -44,6 +43,11 @@ pub fn reserved_directories(app_handle: Option<&tauri::AppHandle>) -> Vec<PathBu
     }
   }
   dirs
+}
+
+/// 收集当前平台下所有受保护的应用内部目录（配置目录 + 日志目录）。
+pub fn reserved_directories(app_handle: Option<&tauri::AppHandle>) -> Vec<PathBuf> {
+  reserved_directories_for(app_identity(), app_handle)
 }
 
 /// 拒绝落在应用配置或日志保留目录内的路径。
@@ -205,5 +209,27 @@ mod tests {
     );
 
     std::fs::remove_dir_all(&root).ok();
+  }
+
+  #[test]
+  fn reserved_directories_for_enterprise_identity_protects_license_and_logs() {
+    let enterprise = AppIdentity {
+      product_name: "DataOmni Enterprise",
+      identifier: "com.dataomni.enterprise",
+      credential_service: "DataOmni Enterprise",
+      linux_lib_dir: "DataOmni Enterprise",
+      allow_public_update_check: false,
+    };
+    let reserved = reserved_directories_for(&enterprise, None);
+    if let Some(cfg) = enterprise.config_dir() {
+      let err = refuse_inside_any(&cfg.join("license.lic"), &reserved)
+        .expect_err("must block enterprise license.lic access");
+      assert!(err.starts_with(PATH_RESERVED), "{err}");
+    }
+    if let Some(logs) = enterprise.log_dir() {
+      let err = refuse_inside_any(&logs.join("dataomni.log"), &reserved)
+        .expect_err("must block enterprise log access");
+      assert!(err.starts_with(PATH_RESERVED), "{err}");
+    }
   }
 }

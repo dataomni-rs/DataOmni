@@ -1,0 +1,32 @@
+# DataOmni Rust 依赖许可证合规白名单（ENT-01）
+# 锁定 MIT / Apache-2.0 / BSD / ISC / BSL-1.0 / CC0-1.0 / Zlib / Unicode-3.0 /
+# CDLA-Permissive-2.0 / MPL-2.0（文件级弱传染）；显式拒绝 GPL / AGPL / SSPL / 未知许可证。
+
+[graph]
+all-features = true
+
+[output]
+feature-depth = 1
+
+[licenses]
+confidence-threshold = 0.8
+unused-allowed-license = "deny"
+allow = [
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "BSL-1.0",
+  "CC0-1.0",
+  "CDLA-Permissive-2.0",
+  "ISC",
+  "MIT",
+  # 文件级弱传染（当前仅 Tauri / WebView 链上的 cssparser、cssparser-macros、
+  # dtoa-short、option-ext、selectors），企业离线发行包需在 THIRD_PARTY_NOTICES.txt 标注
+  "MPL-2.0",
+  "Unicode-3.0",
+  "Zlib",
+]
+
+[licenses.private]
+ignore = false

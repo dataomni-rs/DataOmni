@@ -12,24 +12,15 @@ pub mod services;
 
 use commands::{connection_commands::ConnectionServiceState, *};
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-  // 崩溃原因进日志文件。打包版没有控制台，默认的钩子印在标准错误上，谁也看不到。
-  // 默认钩子照样调用：开发时终端里还是那一段
-  let default_hook = std::panic::take_hook();
-  std::panic::set_hook(Box::new(move |info| {
-    log::error!("panic: {info}");
-    default_hook(info);
-  }));
-
-  services::sqlx_pool::ensure_tls_provider();
-
+/// 装配 DataOmni 核心 Tauri Builder（插件、共享状态、启动钩子与全部核心命令）。
+/// 外部壳工程可先调用本函数再通过 `.plugin(...)` 注册独立命名空间插件，随后交给 [`run_with_context`]。
+pub fn configure_builder() -> tauri::Builder<tauri::Wry> {
   let builder = tauri::Builder::default();
   #[cfg(target_os = "macos")]
   let builder = builder
     .menu(app_menu::build)
     .on_menu_event(|app, event| app_menu::handle_event(app, event.id().as_ref()));
-  builder
+  let builder = builder
     // 第一个装：后面的插件与 setup 里打的日志才进得了文件。
     // 一个文件上限 2 MB、写满轮转、只留最近两份：日志是给报缺陷时贴的，不是审计
     .plugin(
@@ -48,9 +39,15 @@ pub fn run() {
     )
     // 记住窗口大小与位置；默认在退出时保存、启动时恢复
     .plugin(tauri_plugin_window_state::Builder::default().build())
-    .plugin(tauri_plugin_dialog::init())
-    // 应用内签名更新（只由后端窄命令按渠道受控调用，不在 capabilities 向前端暴露 `updater:*`）
-    .plugin(tauri_plugin_updater::Builder::new().build())
+    .plugin(tauri_plugin_dialog::init());
+  // 应用内签名更新（只由后端窄命令按渠道受控调用，不在 capabilities 向前端暴露 `updater:*`；
+  // 企业离线发行版通过 `AppIdentity.allow_public_update_check = false` 物理不加载该插件）
+  let builder = if services::app_identity::app_identity().allow_public_update_check {
+    builder.plugin(tauri_plugin_updater::Builder::new().build())
+  } else {
+    builder
+  };
+  builder
     .manage(commands::app_commands::AppUpdateState::default())
     .manage(ConnectionServiceState::default())
     .manage(QueryCancellationState::default())
@@ -63,7 +60,11 @@ pub fn run() {
     .manage(commands::ai_commands::AiRequestRegistry::default())
     .setup(|app| {
       // 启动日志留着：窗口起不来时，这一行是唯一能说明进程到底跑没跑的证据
-      log::info!("DataOmni {} 启动", app.package_info().version);
+      log::info!(
+        "{} {} 启动",
+        services::app_identity::app_identity().product_name,
+        app.package_info().version
+      );
       // 安装包把 Instant Client 放在资源目录的 `instantclient` 下（见
       // `scripts/fetch-oracle-client.sh`）；只记下位置，第一次连 Oracle 时才加载
       use tauri::Manager;
@@ -195,16 +196,38 @@ pub fn run() {
       write_binary_file,
       read_text_file,
     ])
-    .build(tauri::generate_context!())
-    .expect("error while building tauri application")
-    .run(|app_handle, event| {
-      if let tauri::RunEvent::Exit = event {
-        use tauri::Manager;
-        let tunnels = app_handle.state::<services::TunnelRegistry>();
-        tauri::async_runtime::block_on(async {
-          let _ =
-            tokio::time::timeout(std::time::Duration::from_secs(3), tunnels.close_all()).await;
-        });
-      }
-    });
+}
+
+/// 使用调用方提供的 `tauri::Context` 运行已装配的 Builder，统一接管崩溃日志、TLS Provider 初始化与退出时 SSH 隧道清理。
+pub fn run_with_context(builder: tauri::Builder<tauri::Wry>, context: tauri::Context<tauri::Wry>) {
+  // 崩溃原因进日志文件。打包版没有控制台，默认的钩子印在标准错误上，谁也看不到。
+  // 默认钩子照样调用：开发时终端里还是那一段
+  let default_hook = std::panic::take_hook();
+  std::panic::set_hook(Box::new(move |info| {
+    log::error!("panic: {info}");
+    default_hook(info);
+  }));
+
+  services::sqlx_pool::ensure_tls_provider();
+
+  let app = match builder.build(context) {
+    Ok(app) => app,
+    Err(error) => {
+      log::error!("error while building tauri application: {error}");
+      std::process::exit(1);
+    }
+  };
+  app.run(|app_handle, event| {
+    if let tauri::RunEvent::Exit = event {
+      use tauri::Manager;
+      let tunnels = app_handle.state::<services::TunnelRegistry>();
+      tauri::async_runtime::block_on(async {
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(3), tunnels.close_all()).await;
+      });
+    }
+  });
+}
+
+pub fn run(context: tauri::Context<tauri::Wry>) {
+  run_with_context(configure_builder(), context);
 }

@@ -1,5 +1,6 @@
 //! 应用自身的信息：报缺陷时要带上的诊断信息，和日志文件在哪。
 
+use crate::services::app_identity::{app_identity, AppIdentity};
 use crate::services::http_endpoint::error_chain;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::UpdaterExt;
@@ -146,24 +147,36 @@ async fn fetch_latest_release_with_fallback(
   fetch_latest_version_from(client, github_url, true, latest_version, "tag_name").await
 }
 
-/// 查询最新发布的版本号：优先访问官方镜像 `dl.dataomni.dev/latest.json`（国内直连可用且免 GitHub API 限流），
-/// 不可用时自动回退 GitHub Releases API。走系统代理（不加 `no_proxy`）：要翻出去的人本来就配着代理
-#[tauri::command]
-pub async fn latest_release() -> Result<String, String> {
+async fn latest_release_with_identity(
+  identity: &AppIdentity,
+  mirror_url: &str,
+  github_url: &str,
+) -> Result<String, String> {
+  if !identity.allow_public_update_check {
+    return Err(format!("{UPDATE_CHECK_FAILED}: public update check is disabled"));
+  }
   crate::services::sqlx_pool::ensure_tls_provider();
   let failed = |error: &dyn std::fmt::Display| format!("{UPDATE_CHECK_FAILED}: {error}");
+  let user_agent = format!("{}/{}", identity.product_name, env!("CARGO_PKG_VERSION"));
   let client = reqwest::Client::builder()
     .timeout(UPDATE_CHECK_TIMEOUT)
     // GitHub API 不带 User-Agent 直接 403
-    .user_agent(concat!("DataOmni/", env!("CARGO_PKG_VERSION")))
+    .user_agent(user_agent)
     .build()
     .map_err(|error| failed(&error_chain(&error)))?;
-  let version =
-    fetch_latest_release_with_fallback(&client, LATEST_RELEASE_MIRROR, LATEST_RELEASE_API)
-      .await
-      .map_err(|error| failed(&error))?;
+  let version = fetch_latest_release_with_fallback(&client, mirror_url, github_url)
+    .await
+    .map_err(|error| failed(&error))?;
   log::info!("最新发布的版本: {version}");
   Ok(version)
+}
+
+/// 查询最新发布的版本号：优先访问官方镜像 `dl.dataomni.dev/latest.json`（国内直连可用且免 GitHub API 限流），
+/// 不可用时自动回退 GitHub Releases API。走系统代理（不加 `no_proxy`）：要翻出去的人本来就配着代理；
+/// 若当前进程身份关闭了公网检查（如企业离线发行版），直接短路返回而不创建任何网络请求。
+#[tauri::command]
+pub async fn latest_release() -> Result<String, String> {
+  latest_release_with_identity(app_identity(), LATEST_RELEASE_MIRROR, LATEST_RELEASE_API).await
 }
 
 /// 在浏览器里打开某个版本的发布页。网址在这里拼，前端只给版本号——不给前端开一个「打开任意网址」的口子
@@ -185,12 +198,14 @@ pub enum InstallChannel {
   SystemPackage,
 }
 
-fn detect_install_channel_from(
+fn detect_install_channel_for(
   os: &str,
   exe_path: Option<&std::path::Path>,
   homebrew_caskroom_present: bool,
+  identity: &AppIdentity,
 ) -> InstallChannel {
   if os == "macos"
+    && identity.is_community()
     && homebrew_caskroom_present
     && exe_path.is_some_and(|path| path.ends_with("DataOmni.app/Contents/MacOS/dataomni"))
   {
@@ -202,6 +217,20 @@ fn detect_install_channel_from(
   InstallChannel::Standalone
 }
 
+#[cfg(test)]
+fn detect_install_channel_from(
+  os: &str,
+  exe_path: Option<&std::path::Path>,
+  homebrew_caskroom_present: bool,
+) -> InstallChannel {
+  detect_install_channel_for(
+    os,
+    exe_path,
+    homebrew_caskroom_present,
+    &crate::services::app_identity::COMMUNITY_IDENTITY,
+  )
+}
+
 #[tauri::command]
 pub fn compiled_drivers() -> Vec<crate::models::DatabaseType> {
   crate::models::DatabaseType::compiled_drivers()
@@ -209,10 +238,12 @@ pub fn compiled_drivers() -> Vec<crate::models::DatabaseType> {
 
 #[tauri::command]
 pub fn install_channel() -> InstallChannel {
+  let identity = app_identity();
   let exe = std::env::current_exe().ok();
-  let caskroom_present = std::path::Path::new("/opt/homebrew/Caskroom/dataomni").is_dir()
-    || std::path::Path::new("/usr/local/Caskroom/dataomni").is_dir();
-  detect_install_channel_from(std::env::consts::OS, exe.as_deref(), caskroom_present)
+  let caskroom_present = identity.is_community()
+    && (std::path::Path::new("/opt/homebrew/Caskroom/dataomni").is_dir()
+      || std::path::Path::new("/usr/local/Caskroom/dataomni").is_dir());
+  detect_install_channel_for(std::env::consts::OS, exe.as_deref(), caskroom_present, identity)
 }
 
 /// 在浏览器里打开官网或问题反馈页。目标写成枚举，不在 IPC 层暴露任意 URL
@@ -289,14 +320,32 @@ fn supports_in_app_update_from(
   }
 }
 
+fn supports_in_app_update_for_identity(
+  os: &str,
+  exe_path: Option<&std::path::Path>,
+  channel: InstallChannel,
+  bundle_type: Option<tauri::utils::config::BundleType>,
+  identity: &AppIdentity,
+) -> bool {
+  if !identity.allow_public_update_check {
+    return false;
+  }
+  supports_in_app_update_from(os, exe_path, channel, bundle_type)
+}
+
 fn supports_in_app_update() -> bool {
+  let identity = app_identity();
+  if !identity.allow_public_update_check {
+    return false;
+  }
   let exe = std::env::current_exe().ok();
   let channel = install_channel();
-  supports_in_app_update_from(
+  supports_in_app_update_for_identity(
     std::env::consts::OS,
     exe.as_deref(),
     channel,
     tauri::utils::platform::bundle_type(),
+    identity,
   )
 }
 
@@ -879,5 +928,58 @@ mod tests {
     // 5. 状态机门禁：未验签暂存区绝不允许取出安装字节
     let empty_state = AppUpdateState::default();
     assert_eq!(take_verified_update(&empty_state).err().as_deref(), Some(UPDATE_NOT_DOWNLOADED));
+  }
+
+  #[tokio::test]
+  async fn enterprise_identity_short_circuits_public_update_checks_with_zero_network_hits() {
+    use std::path::Path;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use tauri::utils::config::BundleType;
+
+    let enterprise = AppIdentity {
+      product_name: "DataOmni Enterprise",
+      identifier: "com.dataomni.enterprise",
+      credential_service: "DataOmni Enterprise",
+      linux_lib_dir: "DataOmni Enterprise",
+      allow_public_update_check: false,
+    };
+
+    // 反向门禁：监听本地端口记录连接数，关闭公网检查时 latest_release 必须 0 发包短路拒绝
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_bg = Arc::clone(&hits);
+    let server = tokio::spawn(async move {
+      if let Ok((_stream, _)) = listener.accept().await {
+        hits_bg.fetch_add(1, Ordering::SeqCst);
+      }
+    });
+
+    let url = format!("http://{addr}/latest.json");
+    let err = latest_release_with_identity(&enterprise, &url, &url)
+      .await
+      .expect_err("offline identity must reject public latest_release");
+    assert!(err.starts_with(UPDATE_CHECK_FAILED), "{err}");
+    assert_eq!(hits.load(Ordering::SeqCst), 0, "must never open a socket when offline");
+    server.abort();
+
+    // 企业版应用内公网更新开关必须关闭，且不受本机 Homebrew dataomni 干扰
+    assert!(!supports_in_app_update_for_identity(
+      "macos",
+      Some(Path::new("/Applications/DataOmni Enterprise.app/Contents/MacOS/dataomni-enterprise")),
+      InstallChannel::Standalone,
+      Some(BundleType::App),
+      &enterprise,
+    ));
+    assert_eq!(
+      detect_install_channel_for(
+        "macos",
+        Some(Path::new("/Applications/DataOmni.app/Contents/MacOS/dataomni")),
+        true,
+        &enterprise,
+      ),
+      InstallChannel::Standalone,
+    );
   }
 }

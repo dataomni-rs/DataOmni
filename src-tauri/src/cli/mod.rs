@@ -27,7 +27,8 @@ use query::*;
 use runtime::*;
 
 use crate::models::{ConnectionProfile, DatabaseType};
-use crate::services::connection_service::{app_config_dir, ConnectionService, APP_IDENTIFIER};
+use crate::services::app_identity::app_identity;
+use crate::services::connection_service::{app_config_dir, ConnectionService};
 use crate::services::query_executor::QueryExecutionResult;
 use crate::services::read_only_gate;
 use crate::services::ssh_tunnel::TunnelRegistry;
@@ -207,13 +208,9 @@ struct Dirs {
   log: Option<PathBuf>,
 }
 
-/// 和 Tauri 的 `PathResolver::app_log_dir` 同一个算法
-fn app_log_dir() -> Option<PathBuf> {
-  #[cfg(target_os = "macos")]
-  let dir = dirs::home_dir().map(|home| home.join("Library/Logs").join(APP_IDENTIFIER));
-  #[cfg(not(target_os = "macos"))]
-  let dir = dirs::data_local_dir().map(|dir| dir.join(APP_IDENTIFIER).join("logs"));
-  dir
+/// 和 Tauri 的 `PathResolver::app_log_dir` 同一个算法，按当前进程身份隔离日志目录
+pub fn app_log_dir() -> Option<PathBuf> {
+  app_identity().log_dir()
 }
 
 /// 安装包里的 Instant Client。和 Tauri 的 `resource_dir` 同一个算法，只是不起 Tauri
@@ -224,17 +221,29 @@ fn bundled_oracle_client() -> Option<PathBuf> {
 /// 先解析软链接：macOS 上经 `~/.local/bin/dataomni`（安装脚本建的）启动时，`current_exe`
 /// 给的是软链接自己的路径（实测），照它找 `../Resources` 就找到了 `~/.local/Resources`
 fn client_dir_beside(exe: &Path) -> Option<PathBuf> {
+  client_dir_beside_with_lib_dir(exe, app_identity().linux_lib_dir)
+}
+
+fn client_dir_beside_with_lib_dir(exe: &Path, linux_lib_dir: &str) -> Option<PathBuf> {
   let exe = exe.canonicalize().ok()?;
   let exe_dir = exe.parent()?;
   #[cfg(target_os = "macos")]
-  let resources = exe_dir.join("../Resources");
+  let resources = {
+    let _ = linux_lib_dir;
+    exe_dir.join("../Resources")
+  };
   #[cfg(target_os = "linux")]
   let resources = exe_dir
-    .join("../lib/DataOmni")
+    .join("..")
+    .join("lib")
+    .join(linux_lib_dir)
     .canonicalize()
-    .unwrap_or_else(|_| PathBuf::from("/usr/lib/DataOmni"));
+    .unwrap_or_else(|_| PathBuf::from("/usr/lib").join(linux_lib_dir));
   #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-  let resources = exe_dir.to_path_buf();
+  let resources = {
+    let _ = linux_lib_dir;
+    exe_dir.to_path_buf()
+  };
   Some(resources.join("instantclient"))
 }
 

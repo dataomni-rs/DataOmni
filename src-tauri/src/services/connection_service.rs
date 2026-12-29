@@ -1,4 +1,5 @@
 use crate::models::{ConnectionProfile, DatabaseType, TlsMode};
+use crate::services::app_identity::{app_identity, COMMUNITY_IDENTITY};
 use hmac::{Hmac, Mac};
 use keyring::Entry;
 use serde::Deserialize;
@@ -9,16 +10,20 @@ use std::fs;
 use std::path::PathBuf;
 use tauri::Manager;
 
-pub(crate) const CREDENTIAL_SERVICE: &str = "DataOmni";
 /// 连接配置的文件名，放在应用的配置目录下（见 [`app_config_dir`]）
 const CONNECTIONS_FILE: &str = "connections.json";
 /// `tauri.conf.json` 的 `identifier`。Tauri 的 `app_config_dir` 就是系统配置目录下的这一层；
 /// 命令行不起 Tauri，自己算同一个目录。两边一致由测试钉住
-pub const APP_IDENTIFIER: &str = "com.dataomni.app";
+pub const APP_IDENTIFIER: &str = COMMUNITY_IDENTITY.identifier;
 
-/// 和 Tauri 的 `PathResolver::app_config_dir` 同一个算法
+/// 当前进程生效的系统钥匙串服务名（开源版默认 `DataOmni`，企业版可覆写以隔离凭据）
+pub(crate) fn active_credential_service() -> &'static str {
+  app_identity().credential_service
+}
+
+/// 和 Tauri 的 `PathResolver::app_config_dir` 同一个算法，按当前进程身份隔离目录
 pub fn app_config_dir() -> Option<PathBuf> {
-  dirs::config_dir().map(|dir| dir.join(APP_IDENTIFIER))
+  app_identity().config_dir()
 }
 
 /// 开放凭证在钥匙串里的账号名（`rfcs/agent-cli.md` §5.4）
@@ -317,7 +322,7 @@ fn written_by_another_signature(error: &keyring::Error) -> bool {
 #[cfg(target_os = "macos")]
 fn delete_with_security_tool(account: &str) -> Result<(), String> {
   let output = std::process::Command::new("/usr/bin/security")
-    .args(["delete-generic-password", "-s", CREDENTIAL_SERVICE, "-a", account])
+    .args(["delete-generic-password", "-s", active_credential_service(), "-a", account])
     .output()
     .map_err(|error| error.to_string())?;
   // 44 = 没有这一条：别处已经删了，目的同样达到
@@ -1029,7 +1034,7 @@ impl ConnectionService {
 }
 
 pub(crate) fn credential_entry(profile_id: &str) -> Result<Entry, String> {
-  Entry::new(CREDENTIAL_SERVICE, profile_id)
+  Entry::new(active_credential_service(), profile_id)
     .map_err(|error| describe_store_unavailable(&error, Entry::store_status()))
 }
 
@@ -1268,14 +1273,14 @@ mod tests {
     let security = |args: &[&str]| {
       std::process::Command::new("/usr/bin/security").args(args).output().expect("run security")
     };
-    let added =
-      security(&["add-generic-password", "-U", "-s", CREDENTIAL_SERVICE, "-a", account, "-w", "x"]);
+    let service = active_credential_service();
+    let added = security(&["add-generic-password", "-U", "-s", service, "-a", account, "-w", "x"]);
     assert!(added.status.success(), "{}", String::from_utf8_lossy(&added.stderr));
 
     let deleted = SystemCredentialStore.delete_password(account);
-    let left = security(&["find-generic-password", "-s", CREDENTIAL_SERVICE, "-a", account]);
+    let left = security(&["find-generic-password", "-s", service, "-a", account]);
     if left.status.success() {
-      security(&["delete-generic-password", "-s", CREDENTIAL_SERVICE, "-a", account]);
+      security(&["delete-generic-password", "-s", service, "-a", account]);
     }
     assert_eq!(deleted, Ok(()));
     assert!(!left.status.success(), "the item is still in the keychain");
