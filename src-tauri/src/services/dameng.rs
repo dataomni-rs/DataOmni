@@ -304,7 +304,7 @@ mod enabled {
   use crate::services::query_error::{CONNECTION_LOST, CONNECTION_LOST_CODE};
   use crate::services::query_executor::{
     admit_row_bytes, binary_json, flush_full_batch, flush_remaining_batch,
-    number_duplicate_columns, refuse_non_query, refuse_use_statement, tagged_value,
+    number_duplicate_columns, refuse_non_query, refuse_use_statement, tagged_value, ExplainPlan,
     NonQueryHandling, QueryColumnMetadata, QueryExecutionSummary, QueryResultBatch, QueryRow,
     QueryTruncationReason, StreamOptions,
   };
@@ -960,6 +960,7 @@ mod enabled {
       let is_rollback = first_kw == "ROLLBACK";
       let is_begin = first_kw == "BEGIN" || (first_kw == "SET" && controls_transaction(&statement));
       let non_query = options.non_query;
+      let explain_plan = options.explain_plan;
 
       let cancel_slot = ActiveStmtCancel::new();
       let mut cancel_guard = CancelOnDrop { slot: Arc::clone(&cancel_slot), finished: false };
@@ -990,9 +991,12 @@ mod enabled {
         else {
           return Err(QueryError::message("Query cancelled"));
         };
-        let num_cols = stmt.num_result_cols().map_err(|err| format_odbc_error(&err))?;
-        if num_cols == 0 && non_query == NonQueryHandling::Refuse {
-          refuse_non_query(non_query)?;
+        // 达梦 DM8 `EXPLAIN FOR <sql>` 在 SQLPrepare 后、SQLExecute 前报告 0 列，执行后才产生 19 列计划结果集
+        if explain_plan == ExplainPlan::Off {
+          let num_cols = stmt.num_result_cols().map_err(|err| format_odbc_error(&err))?;
+          if num_cols == 0 && non_query == NonQueryHandling::Refuse {
+            refuse_non_query(non_query)?;
+          }
         }
         let now_in_tx = !desired_auto;
         let has_cursor = {

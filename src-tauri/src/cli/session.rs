@@ -238,10 +238,12 @@ impl Opened {
     db_type: &DatabaseType,
     sql: &str,
   ) -> Result<QueryPlan, Failure> {
-    // Oracle 的 `EXPLAIN PLAN` 要往会话的 PLAN_TABLE 写计划行，只读事务里报 ORA-01456（23ai 实测）。
-    // 它只编译不执行语句，写进去的计划行由 `oracle::explain_plan` 读完就回滚，所以不开只读事务
+    // Oracle 的 `EXPLAIN PLAN` 要往会话的 PLAN_TABLE 写计划行，只读事务里报 ORA-01456（23ai 实测）；
+    // 达梦 DM8 的 `EXPLAIN FOR` 同样往会话级临时表 `##PLAN_TABLE` 写计划行，只读事务里报 -6506
+    // （Readonly transaction，EG0-E1 真库实测）。两者都只编译不执行用户语句，且用户 SQL 已先过
+    // `read_only_gate`，因此不开只读事务
     let begin = match self.pool {
-      Pool::Oracle(_) => None,
+      Pool::Oracle(_) | Pool::Dameng(_) => None,
       _ => self.begin,
     };
     let mut session = SessionConnection::acquire(self.pool_ref())
