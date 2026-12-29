@@ -12,6 +12,10 @@ pub const CF_PAGES_HOST: &str = "dataomni-site.pages.dev";
 pub const DOWNLOAD_ORIGIN: &str = "https://dl.dataomni.dev";
 pub const REPO_URL: &str = "https://github.com/dataomni-rs/DataOmni";
 pub const TAP_REPO_URL: &str = "https://github.com/dataomni-rs/homebrew-tap";
+pub const GLAMA_MCP_URL: &str = "https://glama.ai/mcp/servers/dataomni-rs/DataOmni";
+pub const GLAMA_CARD_BADGE_URL: &str =
+  "https://glama.ai/mcp/servers/dataomni-rs/DataOmni/badges/card.svg";
+pub const GLAMA_INSPECTOR_URL: &str = "https://glama.ai/mcp/inspector";
 pub const SUPPORT_EMAIL: &str = "support@dataomni.dev";
 pub const INDEXNOW_KEY: &str = "da7a0f91c8e24f5bb3109a6e7d2c84f1";
 pub const ROBOTS_INDEX_DIRECTIVE: &str =
@@ -404,7 +408,7 @@ fn render_structured_data(
   // 2. SoftwareApplication entity with screenshots, repository, and free MIT offer
   write!(
     json,
-    "{{\"@type\":\"SoftwareApplication\",\"@id\":\"{SITE_ORIGIN}/#software\",\"name\":\"DataOmni\",\"softwareVersion\":\"{}\",\"datePublished\":\"2026-11-17\",\"dateModified\":\"{}\",\"applicationCategory\":\"DeveloperApplication\",\"applicationSubCategory\":\"Database Management\",\"operatingSystem\":\"macOS 12+, Windows 10/11, Linux (x86_64)\",\"license\":\"https://opensource.org/licenses/MIT\",\"isAccessibleForFree\":true,\"inLanguage\":\"{}\",\"url\":\"{}\",\"downloadUrl\":\"{}\",\"releaseNotes\":\"{}\",\"sameAs\":[\"{REPO_URL}\",\"{TAP_REPO_URL}\"],\"image\":\"{}\",\"screenshot\":[",
+    "{{\"@type\":\"SoftwareApplication\",\"@id\":\"{SITE_ORIGIN}/#software\",\"name\":\"DataOmni\",\"softwareVersion\":\"{}\",\"datePublished\":\"2026-11-17\",\"dateModified\":\"{}\",\"applicationCategory\":\"DeveloperApplication\",\"applicationSubCategory\":\"Database Management\",\"operatingSystem\":\"macOS 12+, Windows 10/11, Linux (x86_64)\",\"license\":\"https://opensource.org/licenses/MIT\",\"isAccessibleForFree\":true,\"inLanguage\":\"{}\",\"url\":\"{}\",\"downloadUrl\":\"{}\",\"releaseNotes\":\"{}\",\"sameAs\":[\"{REPO_URL}\",\"{TAP_REPO_URL}\",\"{GLAMA_MCP_URL}\"],\"image\":\"{}\",\"screenshot\":[",
     escape_json_str(version),
     escape_json_str(released_at),
     escape_json_str(copy.locale.html_lang()),
@@ -2266,6 +2270,55 @@ pub fn render_doc_page(
           render_mcp_switcher(&mut html, copy, "mcp-switcher docs-mcp-switcher")?;
           writeln!(html, "          </div>")?;
         }
+        DocBlock::GlamaDirectory => {
+          let (badge_alt, title, summary, inspector_label, listing_hint) = match page.locale {
+            Locale::En => (
+              "DataOmni MCP server quality and maintenance score card on Glama",
+              "DataOmni on Glama MCP Directory",
+              "View the live automated quality report, introspected schemas for all 13 read-only tools, and deployment details on Glama — or inspect protocol calls interactively in MCP Inspector.",
+              "Open Glama MCP Inspector",
+              "View verified listing on Glama",
+            ),
+            Locale::Zh => (
+              "DataOmni MCP 服务器在 Glama 上的质量与维护评分卡片",
+              "在 Glama MCP 目录查看 DataOmni",
+              "查看自动化安全与质量评分、全部 13 个只读工具的实时 Schema 详情及部署配置，或直接在 Glama MCP Inspector 中交互调试协议调用。",
+              "打开 Glama MCP Inspector",
+              "前往 Glama 认证目录页",
+            ),
+          };
+          writeln!(html, "          <div class=\"docs-glama-wrap\">")?;
+          writeln!(html, "            <article class=\"docs-glama-card\">")?;
+          writeln!(
+            html,
+            "              <img class=\"docs-glama-badge\" src=\"{GLAMA_CARD_BADGE_URL}\" alt=\"{}\" width=\"380\" height=\"200\" loading=\"lazy\" decoding=\"async\">",
+            escape_html(badge_alt)
+          )?;
+          writeln!(
+            html,
+            "              <h3 class=\"docs-glama-title\"><a class=\"docs-glama-link\" href=\"{GLAMA_MCP_URL}\" rel=\"noopener\">{} <span aria-hidden=\"true\">→</span></a></h3>",
+            escape_html(title)
+          )?;
+          writeln!(
+            html,
+            "              <p class=\"docs-glama-summary\">{}</p>",
+            escape_html(summary)
+          )?;
+          writeln!(html, "              <footer class=\"docs-glama-footer\">")?;
+          writeln!(
+            html,
+            "                <span class=\"docs-glama-hint\">{}</span>",
+            escape_html(listing_hint)
+          )?;
+          writeln!(
+            html,
+            "                <a class=\"btn-secondary docs-glama-inspector\" href=\"{GLAMA_INSPECTOR_URL}\" rel=\"noopener\">{}</a>",
+            escape_html(inspector_label)
+          )?;
+          writeln!(html, "              </footer>")?;
+          writeln!(html, "            </article>")?;
+          writeln!(html, "          </div>")?;
+        }
         DocBlock::CompatibilityMatrix => {
           writeln!(html, "          <div class=\"docs-ledger-box\">")?;
           writeln!(html, "            <div class=\"ledger-controls\">")?;
@@ -3436,6 +3489,10 @@ pub fn render_llms_txt(version: &str, released_at: &str) -> Result<String, std::
   writeln!(md, "- macOS Homebrew Tap: `brew install --cask dataomni-rs/tap/dataomni`")?;
   writeln!(
     md,
+    "- Glama MCP Directory: `{GLAMA_MCP_URL}` (MCP Inspector: `{GLAMA_INSPECTOR_URL}`)"
+  )?;
+  writeln!(
+    md,
     "- Zero telemetry, no cloud account, credentials stored exclusively in OS keychains"
   )?;
   writeln!(md)?;
@@ -3610,6 +3667,11 @@ pub fn render_llms_full_txt(version: &str, released_at: &str) -> Result<String, 
               writeln!(md, "  - Windows: `{}`", preset.windows_command)?;
               writeln!(md, "  - Linux: `{}`", preset.linux_command)?;
             }
+            writeln!(md)?;
+          }
+          DocBlock::GlamaDirectory => {
+            writeln!(md, "- [DataOmni on Glama MCP Directory]({GLAMA_MCP_URL})")?;
+            writeln!(md, "- [Glama MCP Inspector]({GLAMA_INSPECTOR_URL})")?;
             writeln!(md)?;
           }
           DocBlock::CompatibilityMatrix => {

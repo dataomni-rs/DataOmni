@@ -3067,6 +3067,126 @@ details:not([open])::details-content {
   border-top: 0;
 }
 
+.docs-glama-wrap {
+  container-type: inline-size;
+  margin: 1rem 0 1.25rem;
+  max-width: 74ch;
+}
+
+.docs-glama-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem 1.25rem;
+  align-items: start;
+  padding: 1rem;
+  border: 1px solid var(--dm-line);
+  border-radius: 10px;
+  background: var(--dm-surface-sunken);
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.docs-glama-card:has(a.docs-glama-link:hover) {
+  border-color: var(--dm-accent);
+  background: var(--dm-surface-hover);
+}
+
+.docs-glama-card:has(a.docs-glama-link:focus-visible) {
+  outline: 2px solid var(--dm-accent);
+  outline-offset: 2px;
+}
+
+.docs-glama-badge {
+  display: block;
+  width: min(100%, 380px);
+  height: auto;
+  border-radius: 8px;
+  border: 1px solid var(--dm-line);
+  background: #0e1618;
+}
+
+.docs-glama-title {
+  margin: 0;
+  font-size: 1rem;
+  line-height: 1.35;
+  color: var(--dm-fg);
+}
+
+.docs-glama-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.docs-glama-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.docs-glama-link:focus-visible {
+  outline: none;
+}
+
+.docs-glama-summary {
+  margin: 0;
+  font-size: 0.89rem;
+  line-height: 1.58;
+  color: var(--dm-fg-muted);
+}
+
+.docs-glama-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem 0.85rem;
+  padding-top: 0.25rem;
+}
+
+.docs-glama-hint {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--dm-accent);
+}
+
+.docs-glama-card a:not(.docs-glama-link) {
+  position: relative;
+  z-index: 1;
+}
+
+.docs-glama-inspector {
+  padding: 0.36rem 0.72rem;
+  font-size: 0.82rem;
+}
+
+@container (min-width: 38rem) {
+  .docs-glama-card {
+    grid-template-columns: minmax(14rem, 19rem) minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr;
+    column-gap: 1.25rem;
+    row-gap: 0.45rem;
+  }
+
+  .docs-glama-badge {
+    grid-column: 1;
+    grid-row: 1 / 4;
+    width: 100%;
+    align-self: center;
+  }
+
+  .docs-glama-title,
+  .docs-glama-summary,
+  .docs-glama-footer {
+    grid-column: 2;
+  }
+
+  .docs-glama-footer {
+    align-self: end;
+    justify-content: flex-start;
+  }
+}
+
 .docs-table-wrap {
   margin: 1rem 0 1.2rem;
   overflow-x: auto;
