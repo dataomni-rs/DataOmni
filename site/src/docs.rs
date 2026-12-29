@@ -162,6 +162,7 @@ pub enum DocBlock {
     caption: &'static str,
   },
   McpPresets,
+  GlamaDirectory,
   CompatibilityMatrix,
 }
 
@@ -1014,6 +1015,17 @@ const EN_MCP_SECTIONS: &[DocSection] = &[
     ],
   },
   DocSection {
+    id: "glama-directory",
+    toc_label: "Glama MCP directory",
+    heading: "Verified Glama MCP listing & online inspector",
+    blocks: &[
+      DocBlock::Paragraph(
+        "DataOmni is maintainer-verified and indexed on the Glama MCP directory. Glama runs automated container introspection against dataomni mcp to verify all 13 read-only tool schemas, license metadata, and ongoing maintenance.",
+      ),
+      DocBlock::GlamaDirectory,
+    ],
+  },
+  DocSection {
     id: "troubleshooting",
     toc_label: "Troubleshooting",
     heading: "Common MCP setup issues",
@@ -1142,6 +1154,17 @@ const ZH_MCP_SECTIONS: &[DocSection] = &[
           &["es", "connection, action, ...", "Elasticsearch / OpenSearch 只读查询：indices 与按路径段白名单校验的 GET/HEAD 及搜索类 POST（_search、_count、_msearch）。"],
         ],
       },
+    ],
+  },
+  DocSection {
+    id: "glama-directory",
+    toc_label: "Glama 目录与在线体验",
+    heading: "Glama MCP 目录认证与在线协议检测",
+    blocks: &[
+      DocBlock::Paragraph(
+        "DataOmni 已通过维护者认证并正式收录于 Glama MCP 服务器目录。Glama 通过容器自动化检测校验了 dataomni mcp 暴露的全部 13 个只读工具 Schema、开源许可证与持续维护活跃度。",
+      ),
+      DocBlock::GlamaDirectory,
     ],
   },
   DocSection {

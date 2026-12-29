@@ -978,6 +978,10 @@ mod tests {
       assert!(html.contains("$env:LOCALAPPDATA\\DataOmni\\dataomni.exe"));
       assert!(html.contains("/usr/bin/dataomni"));
       assert!(html.contains("class=\"tok-prop\""));
+      assert!(html.contains("https://glama.ai/mcp/servers/dataomni-rs/DataOmni"));
+      assert!(html.contains("https://glama.ai/mcp/servers/dataomni-rs/DataOmni/badges/card.svg"));
+      assert!(html.contains("width=\"380\" height=\"200\""));
+      assert!(html.contains("https://glama.ai/mcp/inspector"));
     }
 
     let cli_en = fs::read_to_string(temp_dir.join("docs/cli/index.html")).unwrap();
@@ -990,10 +994,14 @@ mod tests {
       assert!(html.contains("class=\"tok-str\""));
     }
 
+    let llms = fs::read_to_string(temp_dir.join("llms.txt")).unwrap();
+    assert!(llms.contains("https://glama.ai/mcp/servers/dataomni-rs/DataOmni"));
     let llms_full = fs::read_to_string(temp_dir.join("llms-full.txt")).unwrap();
     assert!(!llms_full.contains("{VERSION}"));
     assert!(llms_full.contains("```powershell"));
     assert!(llms_full.contains("/usr/bin/dataomni mcp"));
+    assert!(llms_full.contains("https://glama.ai/mcp/servers/dataomni-rs/DataOmni"));
+    assert!(llms_full.contains("https://glama.ai/mcp/inspector"));
 
     let _ = fs::remove_dir_all(&temp_dir);
   }
