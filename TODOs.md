@@ -80,7 +80,7 @@
   - [ ] Windows 代码签名评估：结合 Windows 用户反馈评估接入 Azure Trusted Signing 云端签名消除 SmartScreen 首次运行提示。
   - [ ] 生态目录按准入门槛分批投稿（规范与合规文案已归档 `packaging/directories/README.md`，`d907c08` 已补齐根目录 `glama.json`、CI 免编译豁免与 `v1.3.0` 13 项 MCP 工具元数据）：
     - [x] `Glama.ai`（`https://glama.ai/mcp/servers/dataomni-rs/DataOmni`）：2026-12-29 审核通过、维护者认领并发布 `0.1.0`（`debian:trixie-slim` + `DataOmni_1.4.2_amd64.deb` + `mcp-proxy -- /usr/bin/dataomni mcp`），13 项只读工具全部通过自动化检测并获评 `A` License / `A` Quality / `B` Maintenance；已在 `README.md` 与 `README.en.md` 补齐 Glama 专节、官方卡片/评分徽章与 MCP Inspector 反链。
-    - [-] 零星标外部目录进行中：`chrysler-stone/awesome-tauri-apps#170`（`OPEN`）、`punkpeye/awesome-mcp-servers`（依赖上方 Glama 徽章与 README 反链投稿）；官方 MCP Registry（`registry.modelcontextprotocol.io`）/ Smithery 留待后续 `.mcpb` 评估；
+    - [-] 零星标外部目录进行中：`chrysler-stone/awesome-tauri-apps#170`（`OPEN`）、`punkpeye/awesome-mcp-servers#25418`（`OPEN`，已附 Glama 评分徽章与双语 README 反链）；官方 MCP Registry（`registry.modelcontextprotocol.io`）/ Smithery 留待后续 `.mcpb` 评估；
     - [ ] 星标门禁渠道：待主仓 `> 50 stars` 后按 `[dataomni-rs/DataOmni]` 规范提交 `rust-unofficial/awesome-rust`。
 
 ### 第四阶段（M）：可选驱动解耦、国产库扩展与商店沙盒变体（按条件触发）
