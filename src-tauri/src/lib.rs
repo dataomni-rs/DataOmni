@@ -12,18 +12,9 @@ pub mod services;
 
 use commands::{connection_commands::ConnectionServiceState, *};
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-  // 崩溃原因进日志文件。打包版没有控制台，默认的钩子印在标准错误上，谁也看不到。
-  // 默认钩子照样调用：开发时终端里还是那一段
-  let default_hook = std::panic::take_hook();
-  std::panic::set_hook(Box::new(move |info| {
-    log::error!("panic: {info}");
-    default_hook(info);
-  }));
-
-  services::sqlx_pool::ensure_tls_provider();
-
+/// 装配 DataOmni 核心 Tauri Builder（插件、共享状态、启动钩子与全部核心命令）。
+/// 外部壳工程可先调用本函数再通过 `.plugin(...)` 注册独立命名空间插件，随后交给 [`run_with_context`]。
+pub fn configure_builder() -> tauri::Builder<tauri::Wry> {
   let builder = tauri::Builder::default();
   #[cfg(target_os = "macos")]
   let builder = builder
@@ -195,16 +186,39 @@ pub fn run() {
       write_binary_file,
       read_text_file,
     ])
-    .build(tauri::generate_context!())
-    .expect("error while building tauri application")
-    .run(|app_handle, event| {
-      if let tauri::RunEvent::Exit = event {
-        use tauri::Manager;
-        let tunnels = app_handle.state::<services::TunnelRegistry>();
-        tauri::async_runtime::block_on(async {
-          let _ =
-            tokio::time::timeout(std::time::Duration::from_secs(3), tunnels.close_all()).await;
-        });
-      }
-    });
+}
+
+/// 使用调用方提供的 `tauri::Context` 运行已装配的 Builder，统一接管崩溃日志、TLS Provider 初始化与退出时 SSH 隧道清理。
+pub fn run_with_context(builder: tauri::Builder<tauri::Wry>, context: tauri::Context<tauri::Wry>) {
+  // 崩溃原因进日志文件。打包版没有控制台，默认的钩子印在标准错误上，谁也看不到。
+  // 默认钩子照样调用：开发时终端里还是那一段
+  let default_hook = std::panic::take_hook();
+  std::panic::set_hook(Box::new(move |info| {
+    log::error!("panic: {info}");
+    default_hook(info);
+  }));
+
+  services::sqlx_pool::ensure_tls_provider();
+
+  let app = match builder.build(context) {
+    Ok(app) => app,
+    Err(error) => {
+      log::error!("error while building tauri application: {error}");
+      eprintln!("error while building tauri application: {error}");
+      std::process::exit(1);
+    }
+  };
+  app.run(|app_handle, event| {
+    if let tauri::RunEvent::Exit = event {
+      use tauri::Manager;
+      let tunnels = app_handle.state::<services::TunnelRegistry>();
+      tauri::async_runtime::block_on(async {
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(3), tunnels.close_all()).await;
+      });
+    }
+  });
+}
+
+pub fn run(context: tauri::Context<tauri::Wry>) {
+  run_with_context(configure_builder(), context);
 }

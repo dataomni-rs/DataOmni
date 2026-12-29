@@ -9,7 +9,7 @@ fn main() {
   // 在起 Tauri 之前直接无头执行并退出，不启动桌面窗口；和应用共用同一二进制，钥匙串才能认得它
   let args: Vec<String> = std::env::args().collect();
   match dataomni_lib::cli::classify_invocation(&args[1..]) {
-    dataomni_lib::cli::Invocation::Gui => dataomni_lib::run(),
+    dataomni_lib::cli::Invocation::Gui => dataomni_lib::run(tauri::generate_context!()),
     dataomni_lib::cli::Invocation::Cli(cli_args) => {
       #[cfg(windows)]
       attach_parent_console();
