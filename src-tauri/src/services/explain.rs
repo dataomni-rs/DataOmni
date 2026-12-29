@@ -227,8 +227,9 @@ pub fn explain_statement(
     // 同样原样：`EXPLAIN PLAN` 要写进 PLAN_TABLE 再读出来、再撤掉，是执行那一侧的
     // 几步（见 `oracle::explain_plan`）
     PlanDialect::Oracle => Ok(sql.to_string()),
-    // 达梦 DM8 直接支持 `EXPLAIN <sql>` 返回缩进编号文本执行计划树
-    PlanDialect::Dameng => Ok(format!("EXPLAIN {sql}")),
+    // 达梦 DM8 经官方 ODBC 驱动执行裸 `EXPLAIN <sql>` 不会返回结果集游标（Prepare 报 -2002，
+    // ExecDirect 返回 0 列）；`EXPLAIN FOR <sql>` 稳定返回 19 列结构化计划表（见 EG0-E1 实测）
+    PlanDialect::Dameng => Ok(format!("EXPLAIN FOR {sql}")),
     PlanDialect::DuckDb => Ok(format!("EXPLAIN (FORMAT JSON) {sql}")),
     // `indexes = 1` 给出每个读表步骤上主键、分区、跳数索引各筛掉了多少 granule——
     // 「用上索引没有」看的就是这个。它不估行数（那是另一条 `EXPLAIN ESTIMATE`）
@@ -307,51 +308,156 @@ pub fn parse_plan(
   }
 }
 
-/// 达梦 DM8 `EXPLAIN <sql>` 返回形如 `1   #NSET2: [1, 1, 0]`、`2     #PRJT2: [1, 1, 0]; exp_num(1)` 的缩进文本树。
+fn dameng_col<'a>(row: &'a Map<String, JsonValue>, name: &str) -> Option<&'a JsonValue> {
+  row
+    .get(name)
+    .or_else(|| row.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, val)| val))
+}
+
+fn dameng_text(row: &Map<String, JsonValue>, name: &str) -> Option<String> {
+  let value = dameng_col(row, name)?;
+  if value.is_null() {
+    return None;
+  }
+  let text = cell_text(value);
+  let trimmed = text.trim();
+  // 达梦 DM8 `EXPLAIN FOR` 的可空字符列以字面量 4 字符 `"NULL"` 而非 SQL NULL 表示缺失
+  if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("NULL") {
+    return None;
+  }
+  Some(trimmed.to_string())
+}
+
+fn dameng_number(value: Option<&JsonValue>) -> Option<f64> {
+  let value = value?;
+  if value.is_null() {
+    return None;
+  }
+  number(Some(value)).or_else(|| cell_text(value).trim().parse::<f64>().ok())
+}
+
+fn dameng_i64(value: Option<&JsonValue>) -> Option<i64> {
+  let value = value?;
+  if value.is_null() {
+    return None;
+  }
+  match value {
+    JsonValue::Number(num) => num.as_i64().or_else(|| num.as_f64().map(|f| f as i64)),
+    _ => cell_text(value).trim().parse::<i64>().ok(),
+  }
+}
+
+fn format_dameng_metric(value: Option<f64>) -> String {
+  match value {
+    Some(v) if v.fract() == 0.0 => format!("{v:.0}"),
+    Some(v) => format!("{v}"),
+    None => "0".to_string(),
+  }
+}
+
+/// 达梦 DM8 `EXPLAIN FOR <sql>` 返回 19 列结构化计划表（`LEVEL_ID`、`OPERATION`、`TAB_NAME`、
+/// `IDX_NAME`、`SCAN_TYPE`、`SCAN_RANGE`、`ROW_NUMS`、`BYTES`、`COST`、`CPU_COST`、`IO_COST`、
+/// `FILTER`、`JOIN_COND`、`ADVICE_INFO`、`PSTART`、`PSTOP` 等）。
+///
+/// 按 `LEVEL_ID` 单调栈还原任意深度父子嵌套，同时生成贴近 `disql` 风格的紧凑文本供「文本」页与 AI 解读使用。
 fn parse_dameng(rows: &[Map<String, JsonValue>]) -> Result<QueryPlan, QueryError> {
-  let lines: Vec<String> = rows
-    .iter()
-    .filter_map(first_cell)
-    .flat_map(|cell| cell.lines().map(str::to_string).collect::<Vec<_>>())
-    .filter(|line| !line.trim().is_empty())
-    .collect();
-  if lines.is_empty() {
+  if rows.is_empty() || !rows.iter().any(|row| dameng_col(row, "OPERATION").is_some()) {
     return Err(QueryError::message(EXPLAIN_EMPTY));
   }
-  let raw = lines.join("\n");
+
   let mut stack: Vec<(usize, PlanNode)> = Vec::new();
   let mut roots: Vec<PlanNode> = Vec::new();
+  let mut raw_lines: Vec<String> = Vec::with_capacity(rows.len());
 
-  for line in &lines {
-    // 跳过开头的行号（如 `1   #NSET2: ...`），以 `#` 之前的空格数作为树缩进层级
-    let trimmed_start = line.trim_start();
-    let after_num = trimmed_start.trim_start_matches(|c: char| c.is_ascii_digit());
-    let indent = after_num.len() - after_num.trim_start().len();
-    let body = after_num.trim_start();
-    let (op_part, rest) = match body.split_once(':') {
-      Some((left, right)) => (left.trim().trim_start_matches('#'), right.trim()),
-      None => (body.trim_start_matches('#'), ""),
-    };
-    let mut node = PlanNode::new(if op_part.is_empty() { body } else { op_part });
-    if let Some(bracket_end) = rest.strip_prefix('[').and_then(|s| s.find(']')) {
-      let metrics = &rest[1..=bracket_end];
-      let nums: Vec<f64> =
-        metrics.split(',').filter_map(|p| p.trim().parse::<f64>().ok()).collect();
-      if let Some(&cost) = nums.first() {
-        node.cost = Some(cost);
+  for (idx, row) in rows.iter().enumerate() {
+    let level = dameng_i64(dameng_col(row, "LEVEL_ID")).unwrap_or(0).max(0) as usize;
+    let operation = dameng_text(row, "OPERATION").unwrap_or_else(|| "?".to_string());
+    let tab_name = dameng_text(row, "TAB_NAME");
+    let idx_name = dameng_text(row, "IDX_NAME");
+    let scan_type = dameng_text(row, "SCAN_TYPE");
+    let scan_range = dameng_text(row, "SCAN_RANGE");
+    let filter = dameng_text(row, "FILTER");
+    let join_cond = dameng_text(row, "JOIN_COND");
+    let advice = dameng_text(row, "ADVICE_INFO");
+    let cost = dameng_number(dameng_col(row, "COST"));
+    let estimated_rows = dameng_number(dameng_col(row, "ROW_NUMS"));
+    let bytes = dameng_i64(dameng_col(row, "BYTES"));
+    let cpu_cost = dameng_i64(dameng_col(row, "CPU_COST"));
+    let io_cost = dameng_i64(dameng_col(row, "IO_COST"));
+    let pstart = dameng_i64(dameng_col(row, "PSTART"));
+    let pstop = dameng_i64(dameng_col(row, "PSTOP"));
+
+    let mut node = PlanNode::new(operation.clone());
+    node.target = tab_name.clone().or_else(|| idx_name.clone());
+    node.cost = cost;
+    node.estimated_rows = estimated_rows;
+
+    if tab_name.is_some() {
+      if let Some(index) = &idx_name {
+        node.detail.push(PlanDetail { key: "Index".to_string(), value: index.clone() });
       }
-      if let Some(&est_rows) = nums.get(1) {
-        node.estimated_rows = Some(est_rows);
+    }
+    for (label, value) in [
+      ("Scan type", &scan_type),
+      ("Scan range", &scan_range),
+      ("Filter", &filter),
+      ("Join", &join_cond),
+      ("Advice", &advice),
+    ] {
+      if let Some(val) = value {
+        node.detail.push(PlanDetail { key: label.to_string(), value: val.clone() });
       }
-      let extra = rest[bracket_end + 2..].trim().trim_start_matches(';').trim();
-      if !extra.is_empty() {
-        node.detail.push(PlanDetail { key: "detail".to_string(), value: extra.to_string() });
+    }
+    if let Some(val) = bytes {
+      node.detail.push(PlanDetail { key: "Bytes".to_string(), value: val.to_string() });
+    }
+    if let Some(val) = cpu_cost.filter(|&n| n > 0) {
+      node.detail.push(PlanDetail { key: "CPU cost".to_string(), value: val.to_string() });
+    }
+    if let Some(val) = io_cost.filter(|&n| n > 0) {
+      node.detail.push(PlanDetail { key: "IO cost".to_string(), value: val.to_string() });
+    }
+    if let (Some(start), Some(stop)) = (pstart, pstop) {
+      if start != 0 || stop != 0 {
+        node
+          .detail
+          .push(PlanDetail { key: "Partitions".to_string(), value: format!("{start}..{stop}") });
       }
-    } else if !rest.is_empty() {
-      node.detail.push(PlanDetail { key: "detail".to_string(), value: rest.to_string() });
     }
 
-    while stack.last().is_some_and(|(top_indent, _)| *top_indent >= indent) {
+    let mut extras = Vec::new();
+    match (&tab_name, &idx_name) {
+      (Some(tab), Some(idx)) => extras.push(format!("{tab}({idx})")),
+      (Some(tab), None) => extras.push(tab.clone()),
+      (None, Some(idx)) => extras.push(idx.clone()),
+      (None, None) => {}
+    }
+    if let Some(st) = &scan_type {
+      extras.push(st.clone());
+    }
+    if let Some(sr) = &scan_range {
+      extras.push(format!("range={sr}"));
+    }
+    if let Some(flt) = &filter {
+      extras.push(format!("filter=({flt})"));
+    }
+    if let Some(jc) = &join_cond {
+      extras.push(format!("join=({jc})"));
+    }
+    if let Some(adv) = &advice {
+      extras.push(format!("advice={adv}"));
+    }
+    let suffix = if extras.is_empty() { String::new() } else { format!("; {}", extras.join(", ")) };
+    raw_lines.push(format!(
+      "{:<4}{}#{operation}: [{}, {}, {}]{suffix}",
+      idx + 1,
+      "  ".repeat(level),
+      format_dameng_metric(cost),
+      format_dameng_metric(estimated_rows),
+      bytes.unwrap_or(0),
+    ));
+
+    while stack.last().is_some_and(|(top_level, _)| *top_level >= level) {
       if let Some((_, finished)) = stack.pop() {
         if let Some((_, parent)) = stack.last_mut() {
           parent.children.push(finished);
@@ -360,8 +466,9 @@ fn parse_dameng(rows: &[Map<String, JsonValue>]) -> Result<QueryPlan, QueryError
         }
       }
     }
-    stack.push((indent, node));
+    stack.push((level, node));
   }
+
   while let Some((_, finished)) = stack.pop() {
     if let Some((_, parent)) = stack.last_mut() {
       parent.children.push(finished);
@@ -369,7 +476,14 @@ fn parse_dameng(rows: &[Map<String, JsonValue>]) -> Result<QueryPlan, QueryError
       roots.push(finished);
     }
   }
-  Ok(QueryPlan { roots, analyzed: false, planning_ms: None, execution_ms: None, raw })
+
+  Ok(QueryPlan {
+    roots,
+    analyzed: false,
+    planning_ms: None,
+    execution_ms: None,
+    raw: raw_lines.join("\n"),
+  })
 }
 
 fn parse_json_payload(rows: &[Map<String, JsonValue>]) -> Result<(JsonValue, String), QueryError> {
@@ -1804,5 +1918,206 @@ mod tests {
       root.children[0].detail,
       [PlanDetail { key: "Description".into(), value: "Before GROUP BY".into() }]
     );
+  }
+
+  fn dameng_step(
+    level: i64,
+    op: &str,
+    cost: JsonValue,
+    rows: JsonValue,
+    bytes: i64,
+    extras: &[(&str, &str)],
+  ) -> Map<String, JsonValue> {
+    let mut map = row(&[
+      ("PLAN_ID", JsonValue::from(3)),
+      ("PLAN_NAME", JsonValue::from("NULL")),
+      ("LEVEL_ID", JsonValue::from(level)),
+      ("OPERATION", JsonValue::from(op)),
+      ("TAB_NAME", JsonValue::from("NULL")),
+      ("IDX_NAME", JsonValue::from("NULL")),
+      ("SCAN_TYPE", JsonValue::from("NULL")),
+      ("SCAN_RANGE", JsonValue::from("NULL")),
+      ("ROW_NUMS", rows),
+      ("BYTES", JsonValue::from(bytes)),
+      ("COST", cost),
+      ("CPU_COST", JsonValue::from(0)),
+      ("IO_COST", JsonValue::from(0)),
+      ("FILTER", JsonValue::from("NULL")),
+      ("JOIN_COND", JsonValue::from("NULL")),
+      ("ADVICE_INFO", JsonValue::from("NULL")),
+      ("PSTART", JsonValue::from(0)),
+      ("PSTOP", JsonValue::from(0)),
+    ]);
+    for &(key, val) in extras {
+      map.insert(key.to_string(), JsonValue::from(val));
+    }
+    map
+  }
+
+  #[test]
+  fn dameng_explain_statement_uses_explain_for_and_rejects_analyze() {
+    assert_eq!(
+      explain_statement(PlanDialect::Dameng, "SELECT 1 FROM DUAL;", false).expect("dameng"),
+      "EXPLAIN FOR SELECT 1 FROM DUAL"
+    );
+    let err = explain_statement(PlanDialect::Dameng, "SELECT 1 FROM DUAL", true)
+      .expect_err("analyze unsupported");
+    assert!(err.message.contains(EXPLAIN_ANALYZE_UNSUPPORTED));
+    assert!(!supports_analyze(&DatabaseType::Dameng));
+  }
+
+  /// 样本取自 EG0-E1 在真实达梦 DM8（libdodbc.so）上执行多表 JOIN + UNION ALL + 中文过滤的
+  /// `EXPLAIN FOR` 19 列返回行（含深层嵌套、双分支与字面 `"NULL"` 哨兵值）
+  #[test]
+  fn dameng_explain_for_nests_multi_branch_plan_and_strips_literal_nulls() {
+    let rows = vec![
+      dameng_step(0, "NSET2", JsonValue::from(4), JsonValue::from(2), 142, &[]),
+      dameng_step(1, "PRJT2", JsonValue::from(4), JsonValue::from(2), 142, &[]),
+      dameng_step(2, "UNION ALL", JsonValue::from(3), JsonValue::from(2), 142, &[]),
+      dameng_step(
+        3,
+        "INDEX JOIN SEMI JOIN2",
+        JsonValue::from(1),
+        JsonValue::from(1),
+        142,
+        &[("SCAN_TYPE", ""), ("JOIN_COND", "(DM8_EXP_ORDERS.AMOUNT > exp_cast(10))")],
+      ),
+      dameng_step(
+        4,
+        "SLCT2",
+        JsonValue::from(1),
+        JsonValue::from(1),
+        142,
+        &[("FILTER", "u.NAME <> '中文用户'"), ("ADVICE_INFO", "SYSDBA.DM8_EXP_USERS(NAME)")],
+      ),
+      dameng_step(5, "NEST LOOP INDEX JOIN2", JsonValue::from(1), JsonValue::from(1), 142, &[]),
+      dameng_step(
+        6,
+        "BLKUP2",
+        JsonValue::from(1),
+        JsonValue::from(1),
+        86,
+        &[("TAB_NAME", "DM8_EXP_ORDERS"), ("IDX_NAME", "IDX_DM8_EXP_ORDERS_STATUS")],
+      ),
+      dameng_step(
+        7,
+        "SSEK2",
+        JsonValue::from(1),
+        JsonValue::from(1),
+        86,
+        &[
+          ("TAB_NAME", "DM8_EXP_ORDERS"),
+          ("IDX_NAME", "IDX_DM8_EXP_ORDERS_STATUS"),
+          ("SCAN_TYPE", "ASC"),
+          ("SCAN_RANGE", "['PAID','PAID']"),
+        ],
+      ),
+      dameng_step(
+        6,
+        "CSCN2",
+        JsonValue::from(1),
+        JsonValue::from(3),
+        56,
+        &[("TAB_NAME", "DM8_EXP_USERS"), ("IDX_NAME", "INDEX33555503")],
+      ),
+      dameng_step(3, "PRJT2", JsonValue::from(1), JsonValue::from(1), 138, &[]),
+      dameng_step(
+        4,
+        "CSCN2",
+        JsonValue::from(1),
+        serde_json::json!({ "type": "bigint", "value": "9007199254740993" }),
+        8,
+        &[("TAB_NAME", "DM8_EXP_ITEMS"), ("IDX_NAME", "INDEX33555510")],
+      ),
+    ];
+
+    let plan = parse_plan(&DatabaseType::Dameng, &rows, false).expect("parse dameng plan");
+    assert_eq!(plan.roots.len(), 1);
+    assert!(!plan.analyzed);
+    let root = &plan.roots[0];
+    assert_eq!(root.operation, "NSET2");
+    assert_eq!(root.target, None);
+    assert_eq!(root.cost, Some(4.0));
+    assert_eq!(root.estimated_rows, Some(2.0));
+
+    let union = find(root, "UNION ALL").expect("UNION ALL node");
+    assert_eq!(union.children.len(), 2, "UNION ALL 应有两个并列分支");
+    assert_eq!(union.children[0].operation, "INDEX JOIN SEMI JOIN2");
+    assert_eq!(union.children[1].operation, "PRJT2");
+
+    let semi = &union.children[0];
+    assert!(semi
+      .detail
+      .iter()
+      .any(|d| d.key == "Join" && d.value.contains("AMOUNT > exp_cast(10)")));
+    assert!(semi.detail.iter().all(|d| d.key != "Scan type"), "空串 SCAN_TYPE 不应落入 detail");
+
+    let slct = find(semi, "SLCT2").expect("SLCT2");
+    assert!(slct.detail.iter().any(|d| d.key == "Filter" && d.value == "u.NAME <> '中文用户'"));
+    assert!(slct
+      .detail
+      .iter()
+      .any(|d| d.key == "Advice" && d.value == "SYSDBA.DM8_EXP_USERS(NAME)"));
+
+    let nl = find(slct, "NEST LOOP INDEX JOIN2").expect("NL join");
+    assert_eq!(nl.children.len(), 2, "NEST LOOP 应挂载 BLKUP2 与 CSCN2 两个兄弟节点");
+    assert_eq!(nl.children[0].target.as_deref(), Some("DM8_EXP_ORDERS"));
+    assert_eq!(nl.children[1].target.as_deref(), Some("DM8_EXP_USERS"));
+
+    let ssek = &nl.children[0].children[0];
+    assert_eq!(ssek.operation, "SSEK2");
+    assert_eq!(ssek.target.as_deref(), Some("DM8_EXP_ORDERS"));
+    assert!(ssek.detail.iter().any(|d| d.key == "Index" && d.value == "IDX_DM8_EXP_ORDERS_STATUS"));
+    assert!(ssek.detail.iter().any(|d| d.key == "Scan type" && d.value == "ASC"));
+    assert!(ssek.detail.iter().any(|d| d.key == "Scan range" && d.value == "['PAID','PAID']"));
+
+    // 大整数 tagged bigint 也能被还原为估算行数
+    let items_scan = &union.children[1].children[0];
+    assert_eq!(items_scan.target.as_deref(), Some("DM8_EXP_ITEMS"));
+    assert_eq!(items_scan.estimated_rows, Some(9_007_199_254_740_993.0));
+
+    // 全树绝不允许字面 "NULL" 渗入 target 或任何 detail
+    fn assert_no_literal_null(node: &PlanNode) {
+      assert_ne!(node.target.as_deref(), Some("NULL"));
+      for item in &node.detail {
+        assert_ne!(item.value, "NULL", "节点 {} 的 {} 泄漏了字面 NULL", node.operation, item.key);
+      }
+      for child in &node.children {
+        assert_no_literal_null(child);
+      }
+    }
+    assert_no_literal_null(root);
+
+    assert!(plan.raw.contains("1   #NSET2: [4, 2, 142]"));
+    assert!(plan.raw.contains("u.NAME <> '中文用户'"));
+    assert!(plan.raw.contains("DM8_EXP_ORDERS(IDX_DM8_EXP_ORDERS_STATUS)"));
+  }
+
+  #[test]
+  fn dameng_explain_for_handles_dml_partitions_and_empty_rows() {
+    let mut insert_row = dameng_step(
+      0,
+      "INSERT",
+      JsonValue::from(0),
+      JsonValue::from(0),
+      0,
+      &[("TAB_NAME", "DM8_EXP_USERS"), ("SCAN_TYPE", "")],
+    );
+    insert_row.insert("PSTART".to_string(), JsonValue::from(1));
+    insert_row.insert("PSTOP".to_string(), JsonValue::from(4));
+    insert_row.insert("CPU_COST".to_string(), JsonValue::from(12));
+    insert_row.insert("IO_COST".to_string(), JsonValue::from(3));
+
+    let plan = parse_plan(&DatabaseType::Dameng, &[insert_row], false).expect("dml plan");
+    assert_eq!(plan.roots.len(), 1);
+    let root = &plan.roots[0];
+    assert_eq!(root.operation, "INSERT");
+    assert_eq!(root.target.as_deref(), Some("DM8_EXP_USERS"));
+    assert!(root.detail.iter().any(|d| d.key == "Partitions" && d.value == "1..4"));
+    assert!(root.detail.iter().any(|d| d.key == "CPU cost" && d.value == "12"));
+    assert!(root.detail.iter().any(|d| d.key == "IO cost" && d.value == "3"));
+
+    let empty = parse_plan(&DatabaseType::Dameng, &[], false).expect_err("empty must error");
+    assert_eq!(empty.message, EXPLAIN_EMPTY);
   }
 }

@@ -108,7 +108,7 @@ Every row below comes from automated smoke tests run against real server instanc
 | KingbaseES | V9 (PG mode) | PostgreSQL | ✅ Supported |
 | SQL Server | 2022 | SQL Server | ✅ Supported |
 | Oracle | 23ai Free | Oracle (Instant Client bundled) | ✅ Supported (service name or SID; per-connection TCPS TLS & Wallet directory without mutating global `TNS_ADMIN`) |
-| Dameng DM8 | V8 (`0x7000c`) | Dameng DM8 (opt-in `--features odbc` + BYO official ODBC driver) | ⚠️ Optional feature, BYO official driver (Linux/Windows x64; visual create/alter table supported; no ODBC EXPLAIN; no official macOS ARM64 driver yet) |
+| Dameng DM8 | V8 (`0x7000c`) | Dameng DM8 (opt-in `--features odbc` + BYO official ODBC driver) | ⚠️ Optional feature, BYO official driver (Linux/Windows x64; visual create/alter table & `EXPLAIN FOR` execution plans supported; no official macOS ARM64 driver yet) |
 | DuckDB | 2.0.0, built in | DuckDB | ✅ Supported |
 | ClickHouse | 25.8 | ClickHouse (HTTP) | ⚠️ Edits one row at a time, explicit non-transactional batch CSV append, no general transactions |
 | MongoDB | 8.0 | MongoDB | ⚠️ Document-level (`--jsonArray` streaming import/export, aggregate export & `collMod` index editing; no `db.coll.find()` JS engine) |

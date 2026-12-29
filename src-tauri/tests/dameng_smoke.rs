@@ -9,8 +9,9 @@ use dataomni_lib::models::{ConnectionProfile, DatabaseType, TlsMode};
 use dataomni_lib::services::dameng::{connect, DamengPool, DamengTarget};
 use dataomni_lib::services::{
   active_sessions_query, completion_catalog_query, er_diagram_queries, execute_write_batch,
-  export_query, object_catalog_queries, schema_metadata_queries, session_target_query,
-  ExportFormat, ExportOptions, PoolRef, SessionConnection, StreamOptions, WriteStatement,
+  explain_statement, export_query, object_catalog_queries, parse_plan, schema_metadata_queries,
+  session_target_query, ExplainPlan, ExportFormat, ExportOptions, PlanDialect, PlanNode, PoolRef,
+  SessionConnection, StreamOptions, WriteStatement,
 };
 use serde_json::{json, Value as JsonValue};
 use std::collections::HashMap;
@@ -268,6 +269,117 @@ async fn dameng_catalog_metadata_lob_params_and_write_batch() {
   assert!(csv_text.contains("达梦中文测试"));
   assert!(csv_text.contains("12345678901234.5678"));
   let _ = std::fs::remove_file(&export_path);
+
+  // 7. EXPLAIN FOR 执行计划：多表 JOIN + UNION ALL + 中文过滤（>10 步）、DML 零副作用与事务不隐式提交
+  fn collect_nodes<'a>(node: &'a PlanNode, out: &mut Vec<&'a PlanNode>) {
+    out.push(node);
+    for child in &node.children {
+      collect_nodes(child, out);
+    }
+  }
+  let complex_sql = "SELECT p.CODE, c.TXT, COUNT(c.ID) AS CNT \
+    FROM DATAOMNI_DM_PARENT p \
+    INNER JOIN DATAOMNI_DM_CHILD c ON c.PARENT_ID = p.ID \
+    WHERE c.TXT = '达梦中文测试' AND p.ID IN (SELECT PARENT_ID FROM DATAOMNI_DM_CHILD WHERE AMT > 0) \
+    GROUP BY p.CODE, c.TXT \
+    UNION ALL \
+    SELECT p2.CODE, c2.TXT, 1 AS CNT \
+    FROM DATAOMNI_DM_PARENT p2 \
+    LEFT JOIN DATAOMNI_DM_CHILD c2 ON c2.PARENT_ID = p2.ID \
+    ORDER BY CODE";
+  let explain_sql =
+    explain_statement(PlanDialect::Dameng, complex_sql, false).expect("explain sql");
+  let mut plan_rows = Vec::new();
+  session
+    .execute_streaming(
+      &explain_sql,
+      StreamOptions::limited(10_000, 16 * 1024 * 1024, 200)
+        .with_explain_plan(ExplainPlan::Estimated),
+      &mut |batch| {
+        plan_rows.extend(batch.rows);
+        Ok(())
+      },
+    )
+    .await
+    .expect("execute EXPLAIN FOR complex query");
+  let plan = parse_plan(PlanDialect::Dameng, &plan_rows, false).expect("parse DM8 plan");
+  assert_eq!(plan.roots.len(), 1);
+  assert_eq!(plan.roots[0].operation, "NSET2");
+  let mut all_nodes = Vec::new();
+  collect_nodes(&plan.roots[0], &mut all_nodes);
+  assert!(all_nodes.len() >= 10, "复杂多表 UNION ALL 计划节点应 >= 10，实际 {}", all_nodes.len());
+  assert!(
+    all_nodes.iter().any(|n| n.target.as_deref() == Some("DATAOMNI_DM_CHILD")),
+    "计划树应解析出目标表 DATAOMNI_DM_CHILD"
+  );
+  assert!(
+    all_nodes
+      .iter()
+      .all(|n| n.target.as_deref() != Some("NULL") && n.detail.iter().all(|d| d.value != "NULL")),
+    "不应泄漏达梦字面量 NULL 哨兵"
+  );
+  assert!(plan.raw.contains("达梦中文测试"), "UTF-8 中文过滤条件应保留在计划文本中: {}", plan.raw);
+
+  // DML EXPLAIN FOR 零副作用验证
+  let dml_explain_sql = explain_statement(
+    PlanDialect::Dameng,
+    "INSERT INTO DATAOMNI_DM_PARENT (ID, CODE) VALUES (99, 'GHOST')",
+    false,
+  )
+  .expect("dml explain sql");
+  let mut dml_rows = Vec::new();
+  session
+    .execute_streaming(
+      &dml_explain_sql,
+      StreamOptions::limited(1000, 1024 * 1024, 100).with_explain_plan(ExplainPlan::Estimated),
+      &mut |batch| {
+        dml_rows.extend(batch.rows);
+        Ok(())
+      },
+    )
+    .await
+    .expect("execute EXPLAIN FOR INSERT");
+  let dml_plan = parse_plan(PlanDialect::Dameng, &dml_rows, false).expect("parse dml plan");
+  assert_eq!(dml_plan.roots[0].operation, "INSERT");
+  assert_eq!(dml_plan.roots[0].target.as_deref(), Some("DATAOMNI_DM_PARENT"));
+  let ghost_rows = pool
+    .select("SELECT COUNT(*) AS N FROM DATAOMNI_DM_PARENT WHERE ID = 99", &[])
+    .await
+    .expect("count ghost");
+  assert_eq!(ghost_rows[0].get("N"), Some(&json!(0)), "EXPLAIN FOR INSERT 不可写入数据");
+
+  // 手动事务内执行 EXPLAIN FOR 不可隐式提交未提交写入
+  session.set_autocommit(false);
+  session
+    .execute("INSERT INTO DATAOMNI_DM_PARENT (ID, CODE) VALUES (88, 'UNCOMMITTED')", 10)
+    .await
+    .expect("insert in manual tx");
+  let tx_explain = explain_statement(
+    PlanDialect::Dameng,
+    "SELECT ID FROM DATAOMNI_DM_PARENT WHERE ID = 88",
+    false,
+  )
+  .expect("tx explain sql");
+  let mut tx_plan_rows = Vec::new();
+  session
+    .execute_streaming(
+      &tx_explain,
+      StreamOptions::limited(1000, 1024 * 1024, 100).with_explain_plan(ExplainPlan::Estimated),
+      &mut |batch| {
+        tx_plan_rows.extend(batch.rows);
+        Ok(())
+      },
+    )
+    .await
+    .expect("EXPLAIN FOR inside open write tx");
+  assert!(!tx_plan_rows.is_empty());
+  session.execute("ROLLBACK", 10).await.expect("rollback manual tx");
+  session.set_autocommit(true);
+  let rolled_back_rows = pool
+    .select("SELECT COUNT(*) AS N FROM DATAOMNI_DM_PARENT WHERE ID = 88", &[])
+    .await
+    .expect("count after rollback");
+  assert_eq!(rolled_back_rows[0].get("N"), Some(&json!(0)), "EXPLAIN FOR 不可隐式提交活跃事务");
 
   // 清理测试表
   let _ = session.execute("DROP TABLE DATAOMNI_DM_CHILD", 10).await;

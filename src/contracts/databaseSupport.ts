@@ -149,9 +149,8 @@ export type PendingFeature =
  */
 export const PENDING_FEATURES: Readonly<Partial<Record<DatabaseType, readonly PendingFeature[]>>> = {
   // ClickHouse 显式非事务分批 CSV 追加已随 EG8 开放；表数据页一次一项改写，仍无通用事务与可视化建表
-  [DatabaseType.ClickHouse]: ['resultEditing', 'transactions', 'structureEditing'],
-  // 达梦 DM8 ODBC `EXPLAIN` 不返回结果集游标（待 EG0-E1 真库进一步核验）；可视化建表与改结构已随 EG1 开放
-  [DatabaseType.Dameng]: ['explain']
+  // 达梦 DM8 可视化改结构（EG1）与 ODBC `EXPLAIN FOR` 执行计划（EG0-E1）均已收口，不再列为待补缺口
+  [DatabaseType.ClickHouse]: ['resultEditing', 'transactions', 'structureEditing']
 };
 
 /**

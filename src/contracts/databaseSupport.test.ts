@@ -151,7 +151,7 @@ describe('分阶段接入的类型', () => {
       expect(supportsFeature(type, 'dataEditing')).toBe(true);
     }
     expect(supportsFeature(DatabaseType.Dameng, 'structureEditing')).toBe(true);
-    expect(supportsFeature(DatabaseType.Dameng, 'explain')).toBe(false);
+    expect(supportsFeature(DatabaseType.Dameng, 'explain')).toBe(true);
   });
 });
 

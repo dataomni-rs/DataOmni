@@ -35,9 +35,14 @@
 
 ### Phase 0：前置小实验（`EG0`，先证伪再动手）
 
-- **`EG0-E1` 达梦 DM8 ODBC `EXPLAIN` 可行性实验**
-  - 目标：在 `cu` 真库 DM8 上实测 `EXPLAIN <sql>` 与 `EXPLAIN FOR <sql>` 经 `odbc-api` 的 `num_result_cols()`、`SQLMoreResults` 或系统视图/函数是否能稳定拿回计划文本。
-  - 判据：若可稳定返回计划文本并被 `explain::parse_dameng` 解析，则 `EG1` 同时摘除 `PENDING_FEATURES.Dameng` 中的 `'explain'`；若 DM8 官方 ODBC 驱动底层确实丢弃 `EXPLAIN` 游标，则记录实测日志并在 `PENDING_FEATURES` 保留诚实说明（仍保留 `explain::parse_dameng` 供未来驱动升级使用）。
+- **`EG0-E1` 达梦 DM8 ODBC `EXPLAIN` 可行性实验（2026-12-29 `cu` 真库实测通过）**
+  - 环境：`xuxuclassmate/dameng:latest`（DM8 V8，UTF-8）+ 官方 `/opt/dmdbms/bin/libdodbc.so`（unixODBC 2.3.9，临时 `dm_svc.conf` `CHAR_CODE=(PG_UTF8)`）。
+  - 实测结论：
+    1. 裸 `EXPLAIN <sql>` 经官方 `libdodbc.so` 不可行：`SQLPrepare + SQLExecute` 报 `HY000 / -2002 (Try to execute unprepared SQL)`，`SQLExecDirect` 返回 `SQL_SUCCESS` 但 `SQLNumResultCols = 0` 且 `SQLMoreResults = SQL_NO_DATA`。
+    2. `EXPLAIN FOR <sql>` 在 `SQLExecDirect` 与 `SQLPrepare + SQLExecute` 下均稳定返回 **19 列结构化执行计划结果集**（`PLAN_ID`、`LEVEL_ID`、`OPERATION`、`TAB_NAME`、`IDX_NAME`、`SCAN_TYPE`、`SCAN_RANGE`、`ROW_NUMS`、`BYTES`、`COST`、`CPU_COST`、`IO_COST`、`FILTER`、`JOIN_COND`、`ADVICE_INFO`、`PSTART`、`PSTOP` 等）；`SQLPrepare` 后执行前 `SQLNumResultCols` 为 `0`，执行后为 `19`。
+    3. 边界与安全验证：35 步多表 `JOIN` + `UNION ALL` + 子查询 + 中文条件（`u.NAME <> '中文用户'`）按 `LEVEL_ID`（`0..16`）完整还原树结构且 UTF-8 无乱码；可空字符列由达梦返回字面量 4 字符 `"NULL"`（非 SQL NULL），解析器须滤除；`WITH` CTE、行/块注释与 `INSERT`/`UPDATE`/`DELETE` DML 均支持且 DML 零副作用；在活跃写事务中执行不隐式提交（`ROLLBACK` 正常撤销未提交写入）；最小权限只读用户（仅 `GRANT SELECT`）可直接运行。
+    4. 临时表与只读事务差异：`EXPLAIN FOR` 内部写入会话级全局临时表 `##PLAN_TABLE`（`TEMPORARY=Y, DURATION=SYS$SESSION`，已由 `object_catalog` / `completion_catalog` / `er_diagram` 过滤 `##%`），在 `SET TRANSACTION READ ONLY` 下报 `-6506 (Readonly transaction)`；因此 CLI/MCP `Opened::explain` 对 `Pool::Dameng(_)` 沿用 `Pool::Oracle(_)` 策略跳过 `SET TRANSACTION READ ONLY`（用户 SQL 已先经 `read_only_gate` 校验且 `EXPLAIN FOR` 仅编译不执行）。
+  - 落地：切为 `EXPLAIN FOR <sql>` + 19 列结构化解析 `parse_dameng`，摘除 `PENDING_FEATURES.Dameng` 的 `'explain'`，并补齐 `dameng_smoke.rs` 真库回归。
 - **`EG0-E2` Oracle Wallet / TCPS TLS 隔离实验（可选，依赖真库）**
   - 目标：验证 `oracle` crate（ODPI-C）能否通过连接级 `Connector::config_dir(...)` 指定单连接 Wallet 目录，**绝不修改进程全局 `TNS_ADMIN` 环境变量**（避免重蹈 `H3` 多线程 UB 覆辙）。
 

@@ -29,7 +29,7 @@
 | v1.3.0 多模型分析 | 结构化表级抽样与多表对账、Redis 空间/TTL/BigKey 体检、MongoDB 嵌套 Schema 漂移与僵尸索引、ES 原生聚合/Mapping 诊断、Neo4j 拓扑体检与分析增强（[`rfcs/multi-engine-analytics.md`](rfcs/multi-engine-analytics.md)） | [x] `AN0–AN6`（PR `#64`）与 `AN7–AN10`（PR `#65`）均已并入 `v1.3.0`（2026-11-21）正式发布 |
 | v1.3.1 缺口收口与国产库 | openGauss SM3、无前缀裸列补全、Redis Sentinel 多哨兵/`READONLY` 切主、OceanBase 表达式默认值、KingbaseES、活跃会话与锁等待面板、达梦 DM8（[`rfcs/driver-and-gap-closure.md`](rfcs/driver-and-gap-closure.md)） | [x] `DC0–DC7` 全部合并（`DC0–DC4` + `DC6` PR `#69`、`DC7` PR `#70`、`DC5` 达梦 DM8 `odbc` feature PR `#71`），已于 2026-11-22 正式发布 `v1.3.1`（三平台 10 项产物、`latest.json`、`dataomni-rs/homebrew-tap` 与 `dataomni.dev` 全量上线） |
 | v1.3.4 架构稳固与安全加固 | 2026-11-28 全仓架构与安全深度审计收口：信任边界与注入封堵（`H1–H7`）、前端竞态/方言收口与后端并发阻塞修复（`H8–H13`）、纵深防线与按变化边界结构减债（`H14–H18`） | [x] `H1–H18` 三批全部收口，已于 2026-11-28 正式发布 `v1.3.4`（PR `#86` / `#87` / `#88` + tag `v1.3.4`） |
-| v1.4.0 集成库缺口收口 | 达梦改结构、Redis mTLS、OpenSearch 只读兼容、MongoDB `--jsonArray`/聚合导出/`collMod`、ES 多节点容错、兼容库冒烟稳态、Doris/StarRocks 预设、ClickHouse 非事务 CSV 追加与 Oracle TCPS/Wallet（[`rfcs/engine-gap-closure-1.4.md`](rfcs/engine-gap-closure-1.4.md)） | [x] `EG0-E2`、`EG1–EG8` 全部落地并通过全量闸门（`EG0-E1` 达梦 ODBC `EXPLAIN` 留待 `cu` 真库复测） |
+| v1.4.0 集成库缺口收口 | 达梦改结构与 ODBC 执行计划、Redis mTLS、OpenSearch 只读兼容、MongoDB `--jsonArray`/聚合导出/`collMod`、ES 多节点容错、兼容库冒烟稳态、Doris/StarRocks 预设、ClickHouse 非事务 CSV 追加与 Oracle TCPS/Wallet（[`rfcs/engine-gap-closure-1.4.md`](rfcs/engine-gap-closure-1.4.md)） | [x] `EG0-E1`、`EG0-E2`、`EG1–EG8` 全部收口并通过全量闸门与真库实测 |
 | v1.4.x 网格交互与一键复制 | 结果工具栏跨页一键复制（TSV/CSV/JSON/Markdown/SQL）+ 导出弹窗「复制到剪贴板」+ 查询结果/表数据列宽自由拖拽与双击展开 | [x] `CP0–CP4` 与列宽拖拽修复全部落地并通过 WKWebView/Playwright 实机核验及全量前端闸门（226 文件 2,555 测试全绿） |
 | v1.4.1–v1.4.2 正式发版与国内加速分发 | 网格交互/列宽修复与依赖安全升级、Cloudflare R2 国内加速镜像（`dl.dataomni.dev`）、官网 AI 自动化工作流改版与 `support@dataomni.dev` | [x] `v1.4.1`（2026-12-26）与 `v1.4.2`（2026-12-28）正式发布；R2 镜像、应用内更新 `latest.json`、`dataomni-rs/homebrew-tap` 自动同步、双语 README 与 `dataomni.dev` 全量上线 |
 | v2.0 商业企业版筹备 | 面向企业的收费版（国产信创深度包 + 云数据库企业认证包 + 私有部署团队治理控制面），私有 crate 隔离不破坏 MIT 开源主仓（[`rfcs/team-enterprise-edition.md`](rfcs/team-enterprise-edition.md)） | [ ] 架构草案已定稿（`ENT0–ENT4`），位于 `v1.4.0` 收口之后启动 |
@@ -270,7 +270,9 @@
 
 ### Phase 0：前置实验（`EG0`）
 
-- [ ] EG0-E1 达梦 DM8 ODBC `EXPLAIN` 游标实测（待 `cu` 真库在线时验证 `EXPLAIN <sql>` / `EXPLAIN FOR <sql>` 经 `odbc-api` 是否返回可读计划文本；当前按诚实原则在 `PENDING_FEATURES.Dameng` 保留 `explain`）
+- [x] EG0-E1 达梦 DM8 ODBC `EXPLAIN` 游标实测与执行计划落地（`164c6cc`，`cu` 真库 `dataomni-dm8` + 官方 `libdodbc.so` C 探针与 `odbc-api 30.1.0` 实测、前端 226 文件 2,557 测试、Rust 默认 550 / `--no-default-features` 532 单测及三特性 `clippy -D warnings` 全绿）
+  - 真库实测证实：裸 `EXPLAIN <sql>` 在官方 `libdodbc.so` 下 `SQLPrepare+SQLExecute` 报 `-2002`、`SQLExecDirect` 返回 0 列；而 `EXPLAIN FOR <sql>` 稳定返回 19 列结构化计划表（`LEVEL_ID`/`OPERATION`/`TAB_NAME`/`IDX_NAME`/`SCAN_TYPE`/`SCAN_RANGE`/`ROW_NUMS`/`BYTES`/`COST`/`FILTER`/`JOIN_COND`/`ADVICE_INFO` 等），35 步多表 `JOIN`/`UNION ALL`/中文过滤、CTE、注释、DML 零副作用、活跃写事务不隐式提交及最小权限只读用户均通过；仅在 `SET TRANSACTION READ ONLY` 下因写入会话临时表 `##PLAN_TABLE` 报 `-6506`。
+  - 已切换 `PlanDialect::Dameng` 为 `EXPLAIN FOR <sql>` 并按 19 列结构化结果重构 `parse_dameng`（按 `LEVEL_ID` 建树、滤除达梦字面量 `"NULL"` 哨兵、支持 tagged `bigint`）；`dameng.rs` 在 `explain_plan` 下跳过执行前零列拒绝；`cli/session.rs` 对 `Pool::Dameng` 沿用 Oracle 跳过只读事务封装；已摘除 `PENDING_FEATURES.Dameng` 并补齐 `dameng_smoke.rs` 与文档。
 - [x] EG0-E2 Oracle Wallet / TCPS TLS 单连接隔离实验（核验 `oracle 0.6.3` 源码确认 `InitParams::oracle_client_config_dir` 为进程全局一次性配置且 `Connector` 无 `config_dir`；采用 Oracle 19c/23ai 原生单连接 TNS 描述符内联 `PROTOCOL=TCPS` + `SECURITY=(MY_WALLET_DIRECTORY="...")(SSL_SERVER_DN_MATCH=YES|NO)` 路线，零全局 `TNS_ADMIN` 修改、零多线程 UB，并随 `EG8` 落地）
 
 ### Phase 1：高价值、零外部阻塞缺口收口（`EG1–EG5`）
