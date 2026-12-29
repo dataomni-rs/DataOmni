@@ -10,8 +10,6 @@ use std::fs;
 use std::path::PathBuf;
 use tauri::Manager;
 
-#[cfg(test)]
-pub(crate) const CREDENTIAL_SERVICE: &str = COMMUNITY_IDENTITY.credential_service;
 /// 连接配置的文件名，放在应用的配置目录下（见 [`app_config_dir`]）
 const CONNECTIONS_FILE: &str = "connections.json";
 /// `tauri.conf.json` 的 `identifier`。Tauri 的 `app_config_dir` 就是系统配置目录下的这一层；
@@ -1275,14 +1273,14 @@ mod tests {
     let security = |args: &[&str]| {
       std::process::Command::new("/usr/bin/security").args(args).output().expect("run security")
     };
-    let added =
-      security(&["add-generic-password", "-U", "-s", CREDENTIAL_SERVICE, "-a", account, "-w", "x"]);
+    let service = active_credential_service();
+    let added = security(&["add-generic-password", "-U", "-s", service, "-a", account, "-w", "x"]);
     assert!(added.status.success(), "{}", String::from_utf8_lossy(&added.stderr));
 
     let deleted = SystemCredentialStore.delete_password(account);
-    let left = security(&["find-generic-password", "-s", CREDENTIAL_SERVICE, "-a", account]);
+    let left = security(&["find-generic-password", "-s", service, "-a", account]);
     if left.status.success() {
-      security(&["delete-generic-password", "-s", CREDENTIAL_SERVICE, "-a", account]);
+      security(&["delete-generic-password", "-s", service, "-a", account]);
     }
     assert_eq!(deleted, Ok(()));
     assert!(!left.status.success(), "the item is still in the keychain");
