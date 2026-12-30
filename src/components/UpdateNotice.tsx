@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { getVersion } from '@tauri-apps/api/app';
 import { listen } from '@tauri-apps/api/event';
+import { uiExtensionSlot } from '@dataomni/ui-extension';
 import { useLanguageStore } from '../stores/languageStore';
 import { describeError } from '../utils/describeError';
 import { formatBytes } from '../utils/formatBytes';
@@ -52,6 +53,12 @@ export function UpdateNotice({ onBeforeRestart }: UpdateNoticeProps = {}) {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
+      if (uiExtensionSlot.enabled) {
+        const edition = await uiExtensionSlot.loadEditionInfo();
+        if (cancelled || edition.offlineMode) {
+          return;
+        }
+      }
       let state = loadUpdateCheck();
       const current = await getVersion();
       if (!cancelled) {

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { clsx } from 'clsx';
 import { Edit, Play, Plus, Search, Trash2, X } from 'lucide-react';
+import { uiExtensionSlot } from '@dataomni/ui-extension';
 import type { DatabaseType } from '../contracts/connection';
 import { useLanguageStore } from '../stores/languageStore';
 import { useTemplateStore } from '../stores/templateStore';
@@ -35,6 +36,7 @@ export function QueryTemplatesDialog({
   onClose,
 }: QueryTemplatesDialogProps) {
   const t = useLanguageStore((state) => state.t);
+  const language = useLanguageStore((state) => state.resolved);
   const templates = useTemplateStore((state) => state.templates);
   const saveTemplate = useTemplateStore((state) => state.saveTemplate);
   const removeTemplate = useTemplateStore((state) => state.removeTemplate);
@@ -418,6 +420,17 @@ export function QueryTemplatesDialog({
                     );
                   })}
                 </ul>
+              )}
+              {uiExtensionSlot.SharedTemplatesSection && (
+                <uiExtensionSlot.SharedTemplatesSection
+                  language={language}
+                  currentDbType={currentDbType}
+                  searchQuery={query}
+                  onInsert={onInsert}
+                  onInsertAndRun={onInsertAndRun}
+                  onOpenInTab={onOpenInTab}
+                  onCloseDialog={onClose}
+                />
               )}
             </div>
           </>

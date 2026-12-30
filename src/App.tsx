@@ -14,6 +14,7 @@ import { PanelLeftOpen } from 'lucide-react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { RenderErrorBoundary } from './components/RenderErrorBoundary';
 import { UpdateNotice } from './components/UpdateNotice';
+import { uiExtensionSlot } from '@dataomni/ui-extension';
 import { Sidebar } from './components/Sidebar';
 import { TaskCenter } from './components/TaskCenter';
 import { SqlWorkbench } from './components/SqlWorkbench';
@@ -180,6 +181,7 @@ function App() {
   const loadConnections = useConnectionStore((state) => state.loadConnections);
   const databaseMetadata = useAppStore((state) => state.databaseMetadata);
   const t = useLanguageStore((state) => state.t);
+  const language = useLanguageStore((state) => state.resolved);
   const setLanguagePreference = useLanguageStore((state) => state.setPreference);
   const setThemePreference = useThemeStore((state) => state.setPreference);
   const { connect, openDatabaseFile, error: connectError, clearError: clearConnectError } = useProfileConnector();
@@ -1155,6 +1157,13 @@ function App() {
           />
         )}
         <UpdateNotice onBeforeRestart={prepareForAppExit} />
+        {uiExtensionSlot.WorkspaceBanner && (
+          <uiExtensionSlot.WorkspaceBanner
+            language={language}
+            activeConnection={activeConnection?.config ?? null}
+            onReloadConnections={loadConnections}
+          />
+        )}
         {/* 打开文件失败、从命令面板连接失败都报在标签栏底下：动作不是从某个标签里发起的，
             提示不该挤进某个标签的内容里。命令面板那一路此前没人渲染它的错误，失败时什么也不说 */}
         {(fileError ?? connectError) && (
@@ -1284,6 +1293,16 @@ function App() {
           startedAt={leavingTransaction.startedAt}
           canCommit={leavingTransaction.canCommit}
           onChoose={leavingTransaction.decide}
+        />
+      )}
+
+      {uiExtensionSlot.WorkspaceDialog && (
+        <uiExtensionSlot.WorkspaceDialog
+          language={language}
+          connections={connections}
+          activeConnection={activeConnection?.config ?? null}
+          onReloadConnections={loadConnections}
+          onOpenSqlInTab={activeHasQueryEditor ? (sql, title) => { openSqlTab(sql, title); } : undefined}
         />
       )}
     </div>

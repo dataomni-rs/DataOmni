@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { AlertCircle, ClipboardCopy, Crosshair, Sparkles } from 'lucide-react';
+import { uiExtensionSlot } from '@dataomni/ui-extension';
 import type { QueryExecutionError } from '../contracts/queryExecution';
 import { useLanguageStore } from '../stores/languageStore';
 import { formatQueryErrorReport, locateQueryError } from '../utils/queryError';
@@ -46,6 +47,7 @@ export function QueryErrorPanel({
   onAiDiagnose
 }: QueryErrorPanelProps) {
   const t = useLanguageStore((state) => state.t);
+  const language = useLanguageStore((state) => state.resolved);
   const [copied, setCopied] = useState(false);
 
   const location = details?.position
@@ -121,6 +123,9 @@ export function QueryErrorPanel({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          {uiExtensionSlot.QueryErrorAction && (
+            <uiExtensionSlot.QueryErrorAction language={language} message={message} sql={sql} />
+          )}
           {onAiDiagnose && (
             <button
               type="button"

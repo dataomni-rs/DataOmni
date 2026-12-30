@@ -19,6 +19,7 @@ import { useLanguageStore } from '../stores/languageStore';
 import { AiSettingsSection } from './AiSettingsSection';
 import { AgentCliSection } from './AgentCliSection';
 import { AboutSection } from './AboutSection';
+import { uiExtensionSlot } from '@dataomni/ui-extension';
 import type { TranslationKey } from '../i18n/translate';
 import { isImeKeyEvent } from '../utils/shortcuts';
 import { PLAIN_TEXT_INPUT } from './FormControls';
@@ -38,6 +39,7 @@ const THRESHOLD_LABEL_KEYS: Record<ConfirmationThreshold, TranslationKey> = {
 
 export function SettingsDialog({ onClose, initialSection }: SettingsDialogProps) {
   const t = useLanguageStore((state) => state.t);
+  const language = useLanguageStore((state) => state.resolved);
   const agentSectionRef = useRef<HTMLDivElement>(null);
   const confirmationPolicy = useSettingsStore((state) => state.confirmationPolicy);
   const gridDensity = useSettingsStore((state) => state.gridDensity);
@@ -290,6 +292,9 @@ export function SettingsDialog({ onClose, initialSection }: SettingsDialogProps)
 
           <AiSettingsSection />
           <AgentCliSection sectionRef={agentSectionRef} />
+          {uiExtensionSlot.SettingsSection && (
+            <uiExtensionSlot.SettingsSection language={language} onCloseSettings={onClose} />
+          )}
           <AboutSection />
         </div>
       </div>
