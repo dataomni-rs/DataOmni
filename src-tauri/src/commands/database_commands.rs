@@ -1,5 +1,12 @@
 use crate::commands::connection_commands::{ConnectionServiceState, SERVICE_STATE_UNAVAILABLE};
+use crate::services::audit_sink::{
+  audit_sink, emit_audit_if_registered, AuditEvent, AuditEventInput, AuditOutcome,
+};
 use crate::services::connection_service::CONNECTION_NOT_FOUND;
+use crate::services::policy_gate::{
+  authorize_if_registered, mask_batch, mask_extra_result_sets, policy_gate, ExecutionSurface,
+  PolicyAction, PolicyConnection, PolicyDenial, PolicyRequest,
+};
 use crate::services::{
   csv_import, export_writer, write_batch, CsvPreview, ExportOptions, ExportProgress, ExportSummary,
   ImportProgress, ImportRequest, ImportSummary, QueryExecutionSummary, QueryResultBatch,
@@ -9,6 +16,7 @@ use crate::services::{
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 use tauri::{ipc::Channel, State};
 use tokio::sync::{oneshot, Mutex};
 use tokio::time::Duration;
@@ -79,19 +87,54 @@ enum ResolvedPool {
   ClickHouse(std::sync::Arc<crate::services::clickhouse::ClickHousePool>),
 }
 
-async fn resolve_connection_string(
+async fn resolve_connection_for_governance(
   connection_id: &str,
   service_state: &ConnectionServiceState,
   tunnels: &TunnelRegistry,
-) -> Result<String, QueryError> {
+) -> Result<(String, Option<PolicyConnection>), QueryError> {
   let tunnel_port = tunnels.local_port(connection_id).await;
   let conn_id = connection_id.to_string();
+  let need_meta = policy_gate().is_some() || audit_sink().is_some();
   with_existing_service_blocking(service_state, move |service| {
-    service
+    let meta = if need_meta {
+      service.get_connection(&conn_id).map(PolicyConnection::from_profile)
+    } else {
+      None
+    };
+    let cs = service
       .resolve_connection_string(&conn_id, tunnel_port)
-      .map_err(QueryError::from_connection_service)
+      .map_err(QueryError::from_connection_service)?;
+    Ok((cs, meta))
   })
   .await
+}
+
+fn emit_denied_audit(
+  action: &str,
+  connection: Option<PolicyConnection>,
+  subject: &str,
+  statement_count: usize,
+  denial: &PolicyDenial,
+  started: Instant,
+) {
+  emit_audit_if_registered(|| {
+    AuditEvent::build(AuditEventInput {
+      surface: ExecutionSurface::Gui,
+      action,
+      connection,
+      subject,
+      statement_count,
+      outcome: AuditOutcome::Denied,
+      error_code: Some(denial.code.clone()),
+      error_message: Some(denial.message.clone()),
+      row_count: None,
+      byte_count: None,
+      elapsed_ms: started.elapsed().as_millis() as u64,
+      approval_id: None,
+      policy_version: denial.policy_version.clone(),
+      masked: false,
+    })
+  });
 }
 
 impl ResolvedPool {
@@ -171,6 +214,9 @@ pub struct QueryExecutionRequest {
   /// 编辑器里的绑定参数，按占位符出现的次序（rfcs/bind-parameters.md）。只有 null、字符串、数字
   #[serde(default)]
   params: Vec<serde_json::Value>,
+  /// 可选的企业生产变更审批令牌（开源个人版默认省略为 `None`）
+  #[serde(default)]
+  approval_token: Option<String>,
 }
 
 fn default_autocommit() -> bool {
@@ -228,17 +274,43 @@ pub async fn execute_query(
     return Err(QueryError::message(BYTE_LIMIT_OUT_OF_RANGE));
   }
 
-  let connection_string =
-    resolve_connection_string(&request.connection_id, &connection_service_state, &tunnels).await?;
+  let started = Instant::now();
+  let (connection_string, policy_conn) =
+    resolve_connection_for_governance(&request.connection_id, &connection_service_state, &tunnels)
+      .await?;
+
+  let decision = authorize_if_registered(|| PolicyRequest {
+    surface: ExecutionSurface::Gui,
+    connection: policy_conn.clone(),
+    action: PolicyAction::SqlQuery {
+      sql: request.sql.clone(),
+      autocommit: request.autocommit,
+      requested_row_limit: Some(request.row_limit),
+      requested_timeout_ms: Some(request.timeout_ms),
+      approval_token: request.approval_token.clone(),
+    },
+  })
+  .map_err(|denial| {
+    emit_denied_audit("sql_query", policy_conn.clone(), &request.sql, 1, &denial, started);
+    denial.into_query_error()
+  })?;
+
+  let effective_row_limit = decision.clamp_row_limit(request.row_limit);
+  let effective_timeout_ms = decision.clamp_timeout_ms(request.timeout_ms);
+  let row_masker = decision.row_masker.clone();
 
   let resolved = ResolvedPool::resolve(&connection_string, &engines)?;
   let pool = resolved.pool_ref()?;
   let receiver =
     cancellation_state.register(&request.execution_id).await.map_err(QueryError::message)?;
-  let mut send_batch =
-    |batch| on_batch.send(batch).map_err(|error| QueryError::message(error.to_string()));
+  let mut send_batch = |mut batch: QueryResultBatch| {
+    if let Some(masker) = row_masker.as_deref() {
+      mask_batch(masker, &mut batch);
+    }
+    on_batch.send(batch).map_err(|error| QueryError::message(error.to_string()))
+  };
 
-  let result = tokio::select! {
+  let mut result = tokio::select! {
     result = query_session_state.execute_streaming_with_params(
       StreamingQueryOptions {
         session_id: &request.session_id,
@@ -247,10 +319,10 @@ pub async fn execute_query(
         sql: &request.sql,
         autocommit: request.autocommit,
         explain_plan: crate::services::ExplainPlan::Off,
-        row_limit: request.row_limit,
+        row_limit: effective_row_limit,
         byte_limit: request.byte_limit,
         batch_size: DEFAULT_QUERY_BATCH_SIZE,
-        timeout_duration: Duration::from_millis(request.timeout_ms),
+        timeout_duration: Duration::from_millis(effective_timeout_ms),
       },
       &request.params,
       &mut send_batch
@@ -258,6 +330,45 @@ pub async fn execute_query(
     _ = receiver => Err(QueryError::with_code(QUERY_CANCELLED_CODE, QUERY_CANCELLED)),
   };
   cancellation_state.finish(&request.execution_id).await;
+
+  if let (Ok(QueryExecutionSummary::Rows { extra_result_sets, .. }), Some(masker)) =
+    (&mut result, row_masker.as_deref())
+  {
+    mask_extra_result_sets(masker, extra_result_sets);
+  }
+
+  emit_audit_if_registered(|| {
+    let (outcome, error_code, error_message, row_count, byte_count) = match &result {
+      Ok(QueryExecutionSummary::Rows { row_count, bytes_read, .. }) => {
+        (AuditOutcome::Ok, None, None, Some(*row_count as u64), Some(*bytes_read as u64))
+      }
+      Ok(QueryExecutionSummary::Affected { rows_affected }) => {
+        (AuditOutcome::Ok, None, None, Some(*rows_affected), None)
+      }
+      Err(error) if error.code.as_deref() == Some(QUERY_CANCELLED_CODE) => {
+        (AuditOutcome::Cancelled, error.code.clone(), Some(error.message.clone()), None, None)
+      }
+      Err(error) => {
+        (AuditOutcome::Error, error.code.clone(), Some(error.message.clone()), None, None)
+      }
+    };
+    AuditEvent::build(AuditEventInput {
+      surface: ExecutionSurface::Gui,
+      action: "sql_query",
+      connection: policy_conn,
+      subject: &request.sql,
+      statement_count: 1,
+      outcome,
+      error_code,
+      error_message,
+      row_count,
+      byte_count,
+      elapsed_ms: started.elapsed().as_millis() as u64,
+      approval_id: decision.approval_id.clone(),
+      policy_version: decision.policy_version.clone(),
+      masked: row_masker.is_some(),
+    })
+  });
   result
 }
 
@@ -274,11 +385,37 @@ pub async fn execute_write_batch(
   tunnels: State<'_, TunnelRegistry>,
   engines: State<'_, EngineRegistries>,
   query_session_state: State<'_, QuerySessionState>,
+  approval_token: Option<String>,
 ) -> Result<Vec<u64>, WriteBatchError> {
-  let connection_string =
-    resolve_connection_string(&connection_id, &connection_service_state, &tunnels)
+  let started = Instant::now();
+  let (connection_string, policy_conn) =
+    resolve_connection_for_governance(&connection_id, &connection_service_state, &tunnels)
       .await
       .map_err(|error| WriteBatchError { statement_index: 0, error })?;
+  let batch_subject = if policy_gate().is_some() || audit_sink().is_some() {
+    statements.iter().map(|s| s.sql.as_str()).collect::<Vec<_>>().join(";\n")
+  } else {
+    String::new()
+  };
+  let decision = authorize_if_registered(|| PolicyRequest {
+    surface: ExecutionSurface::Gui,
+    connection: policy_conn.clone(),
+    action: PolicyAction::SqlWriteBatch {
+      statements: statements.iter().map(|s| s.sql.clone()).collect(),
+      approval_token: approval_token.clone(),
+    },
+  })
+  .map_err(|denial| {
+    emit_denied_audit(
+      "sql_write_batch",
+      policy_conn.clone(),
+      &batch_subject,
+      statements.len(),
+      &denial,
+      started,
+    );
+    WriteBatchError { statement_index: 0, error: denial.into_query_error() }
+  })?;
   if query_session_state.transaction_open_on(&connection_string).await {
     return Err(batch_error(SESSION_TRANSACTION_OPEN));
   }
@@ -286,7 +423,32 @@ pub async fn execute_write_batch(
   let resolved = ResolvedPool::resolve(&connection_string, &engines)
     .map_err(|error| WriteBatchError { statement_index: 0, error })?;
   let pool = resolved.pool_ref().map_err(|error| WriteBatchError { statement_index: 0, error })?;
-  write_batch::execute_write_batch(pool, &statements).await
+  let result = write_batch::execute_write_batch(pool, &statements).await;
+  emit_audit_if_registered(|| {
+    let (outcome, error_code, error_message, row_count) = match &result {
+      Ok(affected) => (AuditOutcome::Ok, None, None, Some(affected.iter().copied().sum())),
+      Err(err) => {
+        (AuditOutcome::Error, err.error.code.clone(), Some(err.error.message.clone()), None)
+      }
+    };
+    AuditEvent::build(AuditEventInput {
+      surface: ExecutionSurface::Gui,
+      action: "sql_write_batch",
+      connection: policy_conn,
+      subject: &batch_subject,
+      statement_count: statements.len(),
+      outcome,
+      error_code,
+      error_message,
+      row_count,
+      byte_count: None,
+      elapsed_ms: started.elapsed().as_millis() as u64,
+      approval_id: decision.approval_id.clone(),
+      policy_version: decision.policy_version.clone(),
+      masked: false,
+    })
+  });
+  result
 }
 
 /// 还没轮到任何一条语句就失败了，序号记在第 0 条上——界面会把整批标成失败，
@@ -319,10 +481,30 @@ pub async fn export_query_to_file(
   engines: State<'_, EngineRegistries>,
   cancellation_state: State<'_, QueryCancellationState>,
 ) -> Result<ExportSummary, QueryError> {
+  let started = Instant::now();
   let target_path = std::path::Path::new(&request.path);
   crate::services::path_guard::refuse_reserved_path(target_path).map_err(QueryError::message)?;
-  let connection_string =
-    resolve_connection_string(&request.connection_id, &connection_service_state, &tunnels).await?;
+  let (connection_string, policy_conn) =
+    resolve_connection_for_governance(&request.connection_id, &connection_service_state, &tunnels)
+      .await?;
+
+  let format_label = match request.options.format {
+    crate::services::ExportFormat::Csv => "csv",
+    crate::services::ExportFormat::Json => "json",
+    crate::services::ExportFormat::Sql => "sql",
+  };
+  let decision = authorize_if_registered(|| PolicyRequest {
+    surface: ExecutionSurface::Gui,
+    connection: policy_conn.clone(),
+    action: PolicyAction::DataExport {
+      query: request.sql.clone(),
+      format: format_label.to_string(),
+    },
+  })
+  .map_err(|denial| {
+    emit_denied_audit("data_export", policy_conn.clone(), &request.sql, 1, &denial, started);
+    denial.into_query_error()
+  })?;
 
   let resolved = ResolvedPool::resolve(&connection_string, &engines)?;
   let pool = resolved.pool_ref()?;
@@ -337,16 +519,48 @@ pub async fn export_query_to_file(
   };
   let mut cancelled = || !matches!(receiver.try_recv(), Err(oneshot::error::TryRecvError::Empty));
 
-  let result = export_writer::export_query(
+  let row_masker = decision.row_masker.clone();
+  let result = export_writer::export_query_with_masker(
     pool,
     &request.sql,
     std::path::Path::new(&request.path),
     request.options,
+    row_masker.clone(),
     &mut report,
     &mut cancelled,
   )
   .await;
   cancellation_state.finish(&request.export_id).await;
+
+  emit_audit_if_registered(|| {
+    let (outcome, error_code, error_message, row_count, byte_count) = match &result {
+      Ok(summary) => {
+        (AuditOutcome::Ok, None, None, Some(summary.rows_written), Some(summary.bytes_written))
+      }
+      Err(error) if error.code.as_deref() == Some(crate::services::EXPORT_CANCELLED_CODE) => {
+        (AuditOutcome::Cancelled, error.code.clone(), Some(error.message.clone()), None, None)
+      }
+      Err(error) => {
+        (AuditOutcome::Error, error.code.clone(), Some(error.message.clone()), None, None)
+      }
+    };
+    AuditEvent::build(AuditEventInput {
+      surface: ExecutionSurface::Gui,
+      action: "data_export",
+      connection: policy_conn,
+      subject: &request.sql,
+      statement_count: 1,
+      outcome,
+      error_code,
+      error_message,
+      row_count,
+      byte_count,
+      elapsed_ms: started.elapsed().as_millis() as u64,
+      approval_id: decision.approval_id.clone(),
+      policy_version: decision.policy_version.clone(),
+      masked: row_masker.is_some(),
+    })
+  });
   result
 }
 
@@ -363,16 +577,19 @@ pub async fn backup_database(
   tunnels: State<'_, TunnelRegistry>,
   engines: State<'_, EngineRegistries>,
 ) -> Result<crate::services::backup::BackupKind, QueryError> {
+  let started = Instant::now();
   crate::services::path_guard::refuse_reserved_path(std::path::Path::new(&path))
     .map_err(QueryError::message)?;
   let tunnel_port = tunnels.local_port(&connection_id).await;
+  let need_meta = policy_gate().is_some() || audit_sink().is_some();
   // PostgreSQL / MySQL / MongoDB 走外部工具：要的是补上凭据的 profile（主机、用户、TLS），不是连接池
   let conn_id = connection_id.clone();
-  let (connection_string, tool_profile) =
+  let (connection_string, tool_profile, policy_conn) =
     with_existing_service_blocking(&connection_service_state, move |service| {
       let profile = service
         .get_connection(&conn_id)
         .ok_or_else(|| QueryError::message(CONNECTION_NOT_FOUND))?;
+      let meta = need_meta.then(|| PolicyConnection::from_profile(profile));
       let tool_profile = if matches!(
         profile.db_type,
         crate::models::DatabaseType::PostgreSQL
@@ -386,20 +603,58 @@ pub async fn backup_database(
       let connection_string = service
         .resolve_connection_string(&conn_id, tunnel_port)
         .map_err(QueryError::from_connection_service)?;
-      Ok((connection_string, tool_profile))
+      Ok((connection_string, tool_profile, meta))
     })
     .await?;
-  if let Some(profile) = tool_profile {
-    return crate::services::backup::backup_with_tool(
+
+  let backup_subject = database.as_deref().unwrap_or("");
+  let decision = authorize_if_registered(|| PolicyRequest {
+    surface: ExecutionSurface::Gui,
+    connection: policy_conn.clone(),
+    action: PolicyAction::DatabaseBackup { database: database.clone() },
+  })
+  .map_err(|denial| {
+    emit_denied_audit("backup", policy_conn.clone(), backup_subject, 1, &denial, started);
+    denial.into_query_error()
+  })?;
+
+  let result = if let Some(profile) = tool_profile {
+    crate::services::backup::backup_with_tool(
       &profile,
       tunnel_port,
       std::path::Path::new(&path),
       database.as_deref(),
     )
-    .await;
-  }
-  let resolved = ResolvedPool::resolve(&connection_string, &engines)?;
-  crate::services::backup::backup_embedded(resolved.pool_ref()?, std::path::Path::new(&path)).await
+    .await
+  } else {
+    let resolved = ResolvedPool::resolve(&connection_string, &engines)?;
+    crate::services::backup::backup_embedded(resolved.pool_ref()?, std::path::Path::new(&path))
+      .await
+  };
+
+  emit_audit_if_registered(|| {
+    let (outcome, error_code, error_message) = match &result {
+      Ok(_) => (AuditOutcome::Ok, None, None),
+      Err(error) => (AuditOutcome::Error, error.code.clone(), Some(error.message.clone())),
+    };
+    AuditEvent::build(AuditEventInput {
+      surface: ExecutionSurface::Gui,
+      action: "backup",
+      connection: policy_conn,
+      subject: backup_subject,
+      statement_count: 1,
+      outcome,
+      error_code,
+      error_message,
+      row_count: None,
+      byte_count: None,
+      elapsed_ms: started.elapsed().as_millis() as u64,
+      approval_id: decision.approval_id.clone(),
+      policy_version: decision.policy_version.clone(),
+      masked: false,
+    })
+  });
+  result
 }
 
 /// 取消一次导出。与 `cancel_query` 共用登记表，所以这里只是换个名字说同一件事。
@@ -481,6 +736,8 @@ pub struct CsvImportRequest {
   import_id: String,
   #[serde(flatten)]
   import: ImportRequest,
+  #[serde(default)]
+  approval_token: Option<String>,
 }
 
 /// 把一个 CSV 文件导入一张表。
@@ -496,10 +753,28 @@ pub async fn import_csv_file(
   pause_state: State<'_, ImportPauseState>,
   query_session_state: State<'_, QuerySessionState>,
 ) -> Result<ImportSummary, QueryError> {
+  let started = Instant::now();
   crate::services::path_guard::refuse_reserved_path(std::path::Path::new(&request.import.path))
     .map_err(QueryError::message)?;
-  let connection_string =
-    resolve_connection_string(&request.connection_id, &connection_service_state, &tunnels).await?;
+  let (connection_string, policy_conn) =
+    resolve_connection_for_governance(&request.connection_id, &connection_service_state, &tunnels)
+      .await?;
+  let target_table = match request.import.schema.as_deref().filter(|s| !s.is_empty()) {
+    Some(schema) => format!("{schema}.{}", request.import.table),
+    None => request.import.table.clone(),
+  };
+  let decision = authorize_if_registered(|| PolicyRequest {
+    surface: ExecutionSurface::Gui,
+    connection: policy_conn.clone(),
+    action: PolicyAction::DataImport {
+      target: target_table.clone(),
+      approval_token: request.approval_token.clone(),
+    },
+  })
+  .map_err(|denial| {
+    emit_denied_audit("data_import", policy_conn.clone(), &target_table, 1, &denial, started);
+    denial.into_query_error()
+  })?;
   // 导入与网格提交一样另开连接，事务开着时同样写在它外面
   if query_session_state.transaction_open_on(&connection_string).await {
     return Err(QueryError::message(SESSION_TRANSACTION_OPEN));
@@ -522,6 +797,32 @@ pub async fn import_csv_file(
     csv_import::import_csv(pool, &request.import, &mut report, &mut cancelled, &mut paused).await;
   cancellation_state.finish(&request.import_id).await;
   pause_state.set(&request.import_id, false).await;
+
+  emit_audit_if_registered(|| {
+    let (outcome, error_code, error_message, row_count) = match &result {
+      Ok(summary) if summary.cancelled => {
+        (AuditOutcome::Cancelled, None, None, Some(summary.rows_inserted))
+      }
+      Ok(summary) => (AuditOutcome::Ok, None, None, Some(summary.rows_inserted)),
+      Err(error) => (AuditOutcome::Error, error.code.clone(), Some(error.message.clone()), None),
+    };
+    AuditEvent::build(AuditEventInput {
+      surface: ExecutionSurface::Gui,
+      action: "data_import",
+      connection: policy_conn,
+      subject: &target_table,
+      statement_count: 1,
+      outcome,
+      error_code,
+      error_message,
+      row_count,
+      byte_count: None,
+      elapsed_ms: started.elapsed().as_millis() as u64,
+      approval_id: decision.approval_id.clone(),
+      policy_version: decision.policy_version.clone(),
+      masked: false,
+    })
+  });
   result
 }
 
@@ -604,6 +905,9 @@ pub struct ExplainRequest {
   /// 一个事务里，用户可以回滚掉它写进去的东西
   #[serde(default = "default_autocommit")]
   autocommit: bool,
+  /// `EXPLAIN ANALYZE` 若在生产只读策略下触发审批时可选携带令牌
+  #[serde(default)]
+  approval_token: Option<String>,
 }
 
 /// 取一条语句的执行计划。
@@ -621,87 +925,132 @@ pub async fn explain_query(
   engines: State<'_, EngineRegistries>,
   query_session_state: State<'_, QuerySessionState>,
 ) -> Result<crate::services::explain::QueryPlan, QueryError> {
+  let started = Instant::now();
   let tunnel_port = tunnels.local_port(&request.connection_id).await;
   let conn_id = request.connection_id.clone();
-  let (connection_string, db_type) =
+  let need_meta = policy_gate().is_some() || audit_sink().is_some();
+  let (connection_string, db_type, policy_conn) =
     with_existing_service_blocking(&connection_service_state, move |service| {
       let connection = service
         .get_connection(&conn_id)
         .ok_or_else(|| QueryError::message(CONNECTION_NOT_FOUND))?;
+      let meta = need_meta.then(|| PolicyConnection::from_profile(connection));
       let db_type = connection.db_type.clone();
       let cs = service
         .resolve_connection_string(&conn_id, tunnel_port)
         .map_err(QueryError::from_connection_service)?;
-      Ok((cs, db_type))
+      Ok((cs, db_type, meta))
     })
     .await?;
+
+  let decision = authorize_if_registered(|| PolicyRequest {
+    surface: ExecutionSurface::Gui,
+    connection: policy_conn.clone(),
+    action: PolicyAction::SqlExplain {
+      sql: request.sql.clone(),
+      analyze: request.analyze,
+      approval_token: request.approval_token.clone(),
+    },
+  })
+  .map_err(|denial| {
+    emit_denied_audit("sql_explain", policy_conn.clone(), &request.sql, 1, &denial, started);
+    denial.into_query_error()
+  })?;
 
   let resolved = ResolvedPool::resolve(&connection_string, &engines)?;
   let pool = resolved.pool_ref()?;
 
-  // TiDB 与 CockroachDB 走 MySQL / PostgreSQL 的连接类型，EXPLAIN 却各说各的。
-  // 每次都问一句而不缓存：多一个往返，换来不必操心连接串指向的服务端换没换过
-  let dialect = if PlanDialect::needs_server_version(&db_type) {
-    let mut version = String::new();
+  let outcome: Result<crate::services::explain::QueryPlan, QueryError> = async {
+    // TiDB 与 CockroachDB 走 MySQL / PostgreSQL 的连接类型，EXPLAIN 却各说各的。
+    // 每次都问一句而不缓存：多一个往返，换来不必操心连接串指向的服务端换没换过
+    let dialect = if PlanDialect::needs_server_version(&db_type) {
+      let mut version = String::new();
+      query_session_state
+        .execute_streaming(
+          StreamingQueryOptions {
+            session_id: &request.session_id,
+            pool_key: &connection_string,
+            pool,
+            sql: SERVER_VERSION_QUERY,
+            autocommit: request.autocommit,
+            explain_plan: crate::services::ExplainPlan::Off,
+            row_limit: 1,
+            byte_limit: crate::services::explain::EXPLAIN_BYTE_LIMIT,
+            batch_size: DEFAULT_QUERY_BATCH_SIZE,
+            timeout_duration: Duration::from_secs(10),
+          },
+          &mut |batch| {
+            if let Some(cell) = batch.rows.first().and_then(|row| row.values().next()) {
+              version = cell.as_str().map(str::to_string).unwrap_or_else(|| cell.to_string());
+            }
+            Ok(())
+          },
+        )
+        .await?;
+      PlanDialect::detect(&db_type, &version)
+    } else {
+      PlanDialect::from(&db_type)
+    };
+
+    let statement =
+      crate::services::explain::explain_statement(dialect.clone(), &request.sql, request.analyze)?;
+    // 走 streaming 而不是 execute：要带上 explain_plan。MySQL 在预处理
+    // `EXPLAIN FORMAT=JSON` 时报告 0 列，按 describe 的说法走会拿回一个
+    // Affected，计划就此消失
+    let mut rows = Vec::new();
+    let explain_timeout_ms = decision.clamp_timeout_ms(60_000);
     query_session_state
       .execute_streaming(
         StreamingQueryOptions {
           session_id: &request.session_id,
           pool_key: &connection_string,
           pool,
-          sql: SERVER_VERSION_QUERY,
+          sql: &statement,
           autocommit: request.autocommit,
-          explain_plan: crate::services::ExplainPlan::Off,
-          row_limit: 1,
+          // PostgreSQL / CockroachDB 的「实际」写在 EXPLAIN ANALYZE 里；SQL Server 要换一种开关
+          explain_plan: if request.analyze {
+            crate::services::ExplainPlan::Actual
+          } else {
+            crate::services::ExplainPlan::Estimated
+          },
+          row_limit: crate::services::explain::EXPLAIN_ROW_LIMIT,
           byte_limit: crate::services::explain::EXPLAIN_BYTE_LIMIT,
           batch_size: DEFAULT_QUERY_BATCH_SIZE,
-          timeout_duration: Duration::from_secs(10),
+          timeout_duration: Duration::from_millis(explain_timeout_ms),
         },
         &mut |batch| {
-          if let Some(cell) = batch.rows.first().and_then(|row| row.values().next()) {
-            version = cell.as_str().map(str::to_string).unwrap_or_else(|| cell.to_string());
-          }
+          rows.extend(batch.rows);
           Ok(())
         },
       )
       .await?;
-    PlanDialect::detect(&db_type, &version)
-  } else {
-    PlanDialect::from(&db_type)
-  };
+    crate::services::explain::parse_plan(dialect, &rows, request.analyze)
+  }
+  .await;
 
-  let statement =
-    crate::services::explain::explain_statement(dialect.clone(), &request.sql, request.analyze)?;
-  // 走 streaming 而不是 execute：要带上 explain_plan。MySQL 在预处理
-  // `EXPLAIN FORMAT=JSON` 时报告 0 列，按 describe 的说法走会拿回一个
-  // Affected，计划就此消失
-  let mut rows = Vec::new();
-  query_session_state
-    .execute_streaming(
-      StreamingQueryOptions {
-        session_id: &request.session_id,
-        pool_key: &connection_string,
-        pool,
-        sql: &statement,
-        autocommit: request.autocommit,
-        // PostgreSQL / CockroachDB 的「实际」写在 EXPLAIN ANALYZE 里；SQL Server 要换一种开关
-        explain_plan: if request.analyze {
-          crate::services::ExplainPlan::Actual
-        } else {
-          crate::services::ExplainPlan::Estimated
-        },
-        row_limit: crate::services::explain::EXPLAIN_ROW_LIMIT,
-        byte_limit: crate::services::explain::EXPLAIN_BYTE_LIMIT,
-        batch_size: DEFAULT_QUERY_BATCH_SIZE,
-        timeout_duration: Duration::from_secs(60),
-      },
-      &mut |batch| {
-        rows.extend(batch.rows);
-        Ok(())
-      },
-    )
-    .await?;
-  crate::services::explain::parse_plan(dialect, &rows, request.analyze)
+  emit_audit_if_registered(|| {
+    let (outcome_kind, error_code, error_message) = match &outcome {
+      Ok(_) => (AuditOutcome::Ok, None, None),
+      Err(error) => (AuditOutcome::Error, error.code.clone(), Some(error.message.clone())),
+    };
+    AuditEvent::build(AuditEventInput {
+      surface: ExecutionSurface::Gui,
+      action: "sql_explain",
+      connection: policy_conn,
+      subject: &request.sql,
+      statement_count: 1,
+      outcome: outcome_kind,
+      error_code,
+      error_message,
+      row_count: None,
+      byte_count: None,
+      elapsed_ms: started.elapsed().as_millis() as u64,
+      approval_id: decision.approval_id.clone(),
+      policy_version: decision.policy_version.clone(),
+      masked: false,
+    })
+  });
+  outcome
 }
 
 /// 这条 session 现在在不在事务里。
@@ -779,10 +1128,52 @@ pub async fn terminate_database_session(
   tunnels: State<'_, TunnelRegistry>,
   engines: State<'_, EngineRegistries>,
 ) -> Result<crate::services::TerminateSessionResult, QueryError> {
-  let connection_string =
-    resolve_connection_string(&request.connection_id, &connection_service_state, &tunnels).await?;
+  let started = Instant::now();
+  let (connection_string, policy_conn) =
+    resolve_connection_for_governance(&request.connection_id, &connection_service_state, &tunnels)
+      .await?;
+
+  let action_label = format!("{:?}", request.action);
+  let subject = format!("{action_label} {}", request.session_id);
+  let decision = authorize_if_registered(|| PolicyRequest {
+    surface: ExecutionSurface::Gui,
+    connection: policy_conn.clone(),
+    action: PolicyAction::TerminateSession {
+      action: action_label.clone(),
+      session_id: request.session_id.clone(),
+    },
+  })
+  .map_err(|denial| {
+    emit_denied_audit("terminate_session", policy_conn.clone(), &subject, 1, &denial, started);
+    denial.into_query_error()
+  })?;
 
   let resolved = ResolvedPool::resolve(&connection_string, &engines)?;
   let pool = resolved.pool_ref()?;
-  crate::services::execute_session_action(pool, request.action, &request.session_id).await
+  let result =
+    crate::services::execute_session_action(pool, request.action, &request.session_id).await;
+
+  emit_audit_if_registered(|| {
+    let (outcome, error_code, error_message) = match &result {
+      Ok(_) => (AuditOutcome::Ok, None, None),
+      Err(error) => (AuditOutcome::Error, error.code.clone(), Some(error.message.clone())),
+    };
+    AuditEvent::build(AuditEventInput {
+      surface: ExecutionSurface::Gui,
+      action: "terminate_session",
+      connection: policy_conn,
+      subject: &subject,
+      statement_count: 1,
+      outcome,
+      error_code,
+      error_message,
+      row_count: None,
+      byte_count: None,
+      elapsed_ms: started.elapsed().as_millis() as u64,
+      approval_id: decision.approval_id.clone(),
+      policy_version: decision.policy_version.clone(),
+      masked: false,
+    })
+  });
+  result
 }

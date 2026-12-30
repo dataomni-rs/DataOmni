@@ -3,6 +3,7 @@
 //! 整表导出的行数不设上限，所以整个过程不能有任何一步把结果攒在内存里：
 //! 行从数据库流出来，逐行格式化，逐行写进文件。前端只出选项和路径。
 
+use crate::services::policy_gate::{mask_query_row, RowMasker};
 use crate::services::{
   QueryError, QueryResultBatch, QueryRow, SessionConnection, StreamOptions,
   DEFAULT_QUERY_BATCH_SIZE, NON_QUERY_MESSAGE,
@@ -11,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 pub const EXPORT_WRITE_FAILED: &str = "DATAOMNI_EXPORT_WRITE_FAILED";
 pub const DIRECTORY_MISSING: &str = "DATAOMNI_DIRECTORY_MISSING";
@@ -610,6 +612,19 @@ pub async fn export_query<'a>(
   progress: &mut (dyn FnMut(ExportProgress) + Send),
   cancelled: &mut (dyn FnMut() -> bool + Send),
 ) -> Result<ExportSummary, QueryError> {
+  export_query_with_masker(pool, sql, path, options, None, progress, cancelled).await
+}
+
+/// 同 [`export_query`]，支持在写入磁盘前对每个单元格执行可选的策略脱敏（`ENT-17`）。
+pub async fn export_query_with_masker<'a>(
+  pool: impl Into<crate::services::query_executor::PoolRef<'a>>,
+  sql: &str,
+  path: &Path,
+  options: ExportOptions,
+  row_masker: Option<Arc<dyn RowMasker>>,
+  progress: &mut (dyn FnMut(ExportProgress) + Send),
+  cancelled: &mut (dyn FnMut() -> bool + Send),
+) -> Result<ExportSummary, QueryError> {
   if let Some(parent) = path.parent() {
     if !parent.as_os_str().is_empty() && !parent.exists() {
       return Err(QueryError::message(format!("{DIRECTORY_MISSING}: {}", parent.display())));
@@ -617,7 +632,7 @@ pub async fn export_query<'a>(
   }
 
   let mut connection = SessionConnection::acquire(pool).await?;
-  export_in(&mut connection, sql, path, options, progress, cancelled).await
+  export_in_with_masker(&mut connection, sql, path, options, row_masker, progress, cancelled).await
 }
 
 /// 同 [`export_query`]，用调用方给的连接：命令行先在这条连接上开只读事务，导完回滚
@@ -626,6 +641,19 @@ pub async fn export_in(
   sql: &str,
   path: &Path,
   options: ExportOptions,
+  progress: &mut (dyn FnMut(ExportProgress) + Send),
+  cancelled: &mut (dyn FnMut() -> bool + Send),
+) -> Result<ExportSummary, QueryError> {
+  export_in_with_masker(connection, sql, path, options, None, progress, cancelled).await
+}
+
+/// 同 [`export_in`]，支持在逐行格式化前就地脱敏，确保原始敏感值永不落盘（`ENT-17`）。
+pub async fn export_in_with_masker(
+  connection: &mut SessionConnection,
+  sql: &str,
+  path: &Path,
+  options: ExportOptions,
+  row_masker: Option<Arc<dyn RowMasker>>,
   progress: &mut (dyn FnMut(ExportProgress) + Send),
   cancelled: &mut (dyn FnMut() -> bool + Send),
 ) -> Result<ExportSummary, QueryError> {
@@ -651,15 +679,22 @@ pub async fn export_in(
   {
     let mut last_report = std::time::Instant::now();
     let writer = &mut writer;
-    let mut sink = |batch: QueryResultBatch| -> Result<(), QueryError> {
+    let mut sink = |mut batch: QueryResultBatch| -> Result<(), QueryError> {
       // 取消必须在这里问，不能靠 `tokio::select!` 把整个 future 丢掉：SQLite 的
       // 行常常是立刻就绪的，整趟导出可以在**一次 poll 里跑完**，期间运行时
       // 根本没机会轮询取消那一侧——按下取消要等导出自己结束才生效。
       if cancelled() {
         return Err(QueryError::with_code(EXPORT_CANCELLED_CODE, EXPORT_CANCELLED));
       }
-      for row in &batch.rows {
-        writer.write_row(row)?;
+      if let Some(masker) = row_masker.as_deref() {
+        for row in &mut batch.rows {
+          mask_query_row(masker, row);
+          writer.write_row(row)?;
+        }
+      } else {
+        for row in &batch.rows {
+          writer.write_row(row)?;
+        }
       }
       if last_report.elapsed() >= PROGRESS_INTERVAL {
         last_report = std::time::Instant::now();
@@ -1021,5 +1056,38 @@ mod tests {
     let columns =
       ["id", "id", "id_2", "id"].iter().map(|name| name.to_string()).collect::<Vec<_>>();
     assert_eq!(unique_column_names(&columns), vec!["id", "id_2", "id_2_2", "id_3"]);
+  }
+
+  #[tokio::test]
+  async fn streaming_export_applies_row_masker_before_writing_disk() {
+    struct LabelMasker;
+    impl RowMasker for LabelMasker {
+      fn mask_cell(&self, column: &str, value: &mut JsonValue) {
+        if column == "label" {
+          *value = JsonValue::String("[MASKED]".to_string());
+        }
+      }
+    }
+
+    let dir = temp_dir("masked");
+    let pool = seeded_pool(&dir).await;
+    let target = dir.join("masked.csv");
+
+    export_query_with_masker(
+      &pool,
+      "SELECT id, label FROM notes ORDER BY id",
+      &target,
+      csv_options(),
+      Some(Arc::new(LabelMasker)),
+      &mut |_| {},
+      &mut || false,
+    )
+    .await
+    .expect("masked export");
+
+    let text = std::fs::read_to_string(&target).expect("read masked csv");
+    assert!(text.contains("[MASKED]"), "expected masked output, got:\n{text}");
+    assert!(!text.contains("alpha"), "plaintext must never be written to disk:\n{text}");
+    std::fs::remove_dir_all(&dir).ok();
   }
 }

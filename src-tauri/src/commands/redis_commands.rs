@@ -3,6 +3,7 @@
 //! 键以 base64 过来（`RedisBytes::raw`）：键是字节串，界面上那份文字可能是转义过的。
 
 use crate::commands::database_commands::TIMEOUT_OUT_OF_RANGE;
+use crate::commands::{authorize_nosql_command, emit_nosql_audit};
 use crate::services::redis::{
   self, ElementChange, KeyChange, KeyspaceEntry, NewKey, RedisAnalysisState, RedisKeyspaceAnalysis,
   RedisKeyspaceAnalysisRequest, RedisPool, RedisReply, RedisValue, ScanPage, ScanRequest,
@@ -28,13 +29,77 @@ fn timeout(timeout_ms: u64) -> Result<Duration, String> {
   Ok(Duration::from_millis(timeout_ms))
 }
 
+/// 保守白名单：严格只读且无管理副作用的 Redis 单词命令；其余命令一律按写操作送策略门禁。
+fn is_strict_redis_read_command(verb: &str) -> bool {
+  matches!(
+    verb.to_ascii_uppercase().as_str(),
+    "GET"
+      | "MGET"
+      | "HGET"
+      | "HMGET"
+      | "HGETALL"
+      | "HKEYS"
+      | "HVALS"
+      | "HLEN"
+      | "HEXISTS"
+      | "LRANGE"
+      | "LLEN"
+      | "LINDEX"
+      | "SMEMBERS"
+      | "SCARD"
+      | "SISMEMBER"
+      | "ZRANGE"
+      | "ZREVRANGE"
+      | "ZCARD"
+      | "ZSCORE"
+      | "ZRANK"
+      | "ZCOUNT"
+      | "TTL"
+      | "PTTL"
+      | "TYPE"
+      | "EXISTS"
+      | "DBSIZE"
+      | "INFO"
+      | "PING"
+      | "ECHO"
+      | "TIME"
+      | "STRLEN"
+      | "GETRANGE"
+      | "SCAN"
+      | "HSCAN"
+      | "SSCAN"
+      | "ZSCAN"
+      | "XLEN"
+      | "XRANGE"
+      | "XREVRANGE"
+  )
+}
+
 #[tauri::command]
 pub async fn redis_list_keyspaces(
   connection_string: String,
   registry: State<'_, EngineRegistries>,
 ) -> Result<Vec<KeyspaceEntry>, String> {
+  let (decision, meta, started) = authorize_nosql_command(
+    &registry,
+    &connection_string,
+    "redis_list_keyspaces",
+    "",
+    false,
+    "INFO keyspace",
+  )?;
   let pool = pool(&registry, &connection_string)?;
-  redis::list_keyspaces(&pool).await
+  let result = redis::list_keyspaces(&pool).await;
+  emit_nosql_audit(
+    "redis_list_keyspaces",
+    meta,
+    "INFO keyspace",
+    &decision,
+    started,
+    &result,
+    None,
+  );
+  result
 }
 
 #[tauri::command]
@@ -49,17 +114,30 @@ pub async fn redis_scan(
   timeout_ms: u64,
   registry: State<'_, EngineRegistries>,
 ) -> Result<ScanPage, String> {
+  let db_target = format!("db{database}");
+  let (decision, meta, started) = authorize_nosql_command(
+    &registry,
+    &connection_string,
+    "redis_scan",
+    &db_target,
+    false,
+    &pattern,
+  )?;
+  let clamped_page = decision.clamp_row_limit(page.clamp(1, MAX_PAGE_SIZE) as usize);
   let request = ScanRequest {
     database,
     // 空的模式就是全部；`SCAN MATCH ""` 什么也匹配不到
-    pattern: if pattern.is_empty() { "*".to_string() } else { pattern },
+    pattern: if pattern.is_empty() { "*".to_string() } else { pattern.clone() },
     cursor,
     kind: kind.filter(|kind| !kind.is_empty()),
-    page: usize::try_from(page.clamp(1, MAX_PAGE_SIZE)).unwrap_or(1),
-    timeout: timeout(timeout_ms)?,
+    page: clamped_page,
+    timeout: timeout(decision.clamp_timeout_ms(timeout_ms))?,
   };
   let pool = pool(&registry, &connection_string)?;
-  redis::scan(&pool, request).await
+  let result = redis::scan(&pool, request).await;
+  let rows = result.as_ref().ok().map(|p| p.keys.len() as u64);
+  emit_nosql_audit("redis_scan", meta, &pattern, &decision, started, &result, rows);
+  result
 }
 
 /// 非阻塞抽样体检（AN3）：返回受时间与样本数双重保护的 Key 列表（类型、TTL、内存与元素长度）
@@ -75,8 +153,18 @@ pub async fn redis_analyze_keyspace(
   registry: State<'_, EngineRegistries>,
   analysis_state: State<'_, RedisAnalysisState>,
 ) -> Result<RedisKeyspaceAnalysis, String> {
+  let db_target = format!("db{database}");
+  let pat = pattern.clone().unwrap_or_else(|| "*".to_string());
+  let (decision, meta, started) = authorize_nosql_command(
+    &registry,
+    &connection_string,
+    "redis_analyze_keyspace",
+    &db_target,
+    false,
+    &pat,
+  )?;
   let pool = pool(&registry, &connection_string)?;
-  let timeout_dur = timeout(timeout_ms.unwrap_or(15_000))?;
+  let timeout_dur = timeout(decision.clamp_timeout_ms(timeout_ms.unwrap_or(15_000)))?;
   let limit =
     sample_limit.unwrap_or(DEFAULT_REDIS_ANALYSIS_SAMPLE).clamp(1, MAX_REDIS_ANALYSIS_SAMPLE);
   let req_id = request_id.unwrap_or_default();
@@ -89,7 +177,7 @@ pub async fn redis_analyze_keyspace(
     &pool,
     RedisKeyspaceAnalysisRequest {
       database,
-      pattern: pattern.unwrap_or_else(|| "*".to_string()),
+      pattern: pat.clone(),
       sample_limit: limit,
       timeout: timeout_dur,
     },
@@ -99,6 +187,7 @@ pub async fn redis_analyze_keyspace(
   if !req_id.is_empty() {
     analysis_state.finish(&req_id);
   }
+  emit_nosql_audit("redis_analyze_keyspace", meta, &pat, &decision, started, &result, None);
   result
 }
 
@@ -122,15 +211,26 @@ pub async fn redis_read_value(
   timeout_ms: u64,
   registry: State<'_, EngineRegistries>,
 ) -> Result<RedisValue, String> {
+  let db_target = format!("db{database}");
+  let (decision, meta, started) = authorize_nosql_command(
+    &registry,
+    &connection_string,
+    "redis_read_value",
+    &db_target,
+    false,
+    "GET",
+  )?;
   let request = ValueRequest {
     database,
     key: redis::decode_key(&key)?,
     position,
-    page: page.clamp(1, MAX_PAGE_SIZE),
-    timeout: timeout(timeout_ms)?,
+    page: (decision.clamp_row_limit(page.clamp(1, MAX_PAGE_SIZE) as usize)) as u64,
+    timeout: timeout(decision.clamp_timeout_ms(timeout_ms))?,
   };
   let pool = pool(&registry, &connection_string)?;
-  redis::read_value(&pool, request).await
+  let result = redis::read_value(&pool, request).await;
+  emit_nosql_audit("redis_read_value", meta, "GET", &decision, started, &result, None);
+  result
 }
 
 /// 命令行：参数是前端拆好的字节串（base64），见 `redis::execute`
@@ -144,9 +244,25 @@ pub async fn redis_execute(
 ) -> Result<RedisReply, String> {
   let arguments =
     arguments.iter().map(|argument| redis::decode_key(argument)).collect::<Result<Vec<_>, _>>()?;
-  let timeout = timeout(timeout_ms)?;
+  let verb = arguments
+    .first()
+    .map(|bytes| String::from_utf8_lossy(bytes).trim().to_string())
+    .unwrap_or_default();
+  let is_write = !is_strict_redis_read_command(&verb);
+  let db_target = format!("db{database}");
+  let (decision, meta, started) = authorize_nosql_command(
+    &registry,
+    &connection_string,
+    "redis_execute",
+    &db_target,
+    is_write,
+    &verb,
+  )?;
+  let timeout = timeout(decision.clamp_timeout_ms(timeout_ms))?;
   let pool = pool(&registry, &connection_string)?;
-  redis::execute(&pool, database, arguments, timeout).await
+  let result = redis::execute(&pool, database, arguments, timeout).await;
+  emit_nosql_audit("redis_execute", meta, &verb, &decision, started, &result, None);
+  result
 }
 
 /// 界面上对一个键做的事，字节串都是 base64
@@ -176,6 +292,15 @@ pub async fn redis_change_key(
   timeout_ms: u64,
   registry: State<'_, EngineRegistries>,
 ) -> Result<(), String> {
+  let db_target = format!("db{database}");
+  let (decision, meta, started) = authorize_nosql_command(
+    &registry,
+    &connection_string,
+    "redis_change_key",
+    &db_target,
+    true,
+    "CHANGE_KEY",
+  )?;
   let change = match change {
     KeyChangeRequest::Delete => KeyChange::Delete,
     KeyChangeRequest::Rename { to } => KeyChange::Rename { to: redis::decode_key(&to)? },
@@ -186,9 +311,11 @@ pub async fn redis_change_key(
     },
   };
   let key = redis::decode_key(&key)?;
-  let timeout = timeout(timeout_ms)?;
+  let timeout = timeout(decision.clamp_timeout_ms(timeout_ms))?;
   let pool = pool(&registry, &connection_string)?;
-  redis::change_key(&pool, database, key, change, timeout).await
+  let result = redis::change_key(&pool, database, key, change, timeout).await;
+  emit_nosql_audit("redis_change_key", meta, "CHANGE_KEY", &decision, started, &result, Some(1));
+  result
 }
 
 /// 改一个值里的元素，字节串都是 base64
@@ -251,11 +378,30 @@ pub async fn redis_change_element(
   timeout_ms: u64,
   registry: State<'_, EngineRegistries>,
 ) -> Result<(), String> {
+  let db_target = format!("db{database}");
+  let (decision, meta, started) = authorize_nosql_command(
+    &registry,
+    &connection_string,
+    "redis_change_element",
+    &db_target,
+    true,
+    "CHANGE_ELEMENT",
+  )?;
   let change = change.decode()?;
   let key = redis::decode_key(&key)?;
-  let timeout = timeout(timeout_ms)?;
+  let timeout = timeout(decision.clamp_timeout_ms(timeout_ms))?;
   let pool = pool(&registry, &connection_string)?;
-  redis::change_element(&pool, database, key, change, timeout).await
+  let result = redis::change_element(&pool, database, key, change, timeout).await;
+  emit_nosql_audit(
+    "redis_change_element",
+    meta,
+    "CHANGE_ELEMENT",
+    &decision,
+    started,
+    &result,
+    Some(1),
+  );
+  result
 }
 
 #[derive(serde::Deserialize)]
@@ -276,21 +422,33 @@ pub async fn redis_create_key(
   timeout_ms: u64,
   registry: State<'_, EngineRegistries>,
 ) -> Result<(), String> {
+  let db_target = format!("db{database}");
+  let (decision, meta, started) = authorize_nosql_command(
+    &registry,
+    &connection_string,
+    "redis_create_key",
+    &db_target,
+    true,
+    &request.kind,
+  )?;
   let new_key = NewKey {
-    kind: request.kind,
+    kind: request.kind.clone(),
     first: redis::decode_key(&request.first)?,
     second: redis::decode_key(&request.second)?,
     ttl_ms: request.ttl_ms,
   };
   let key = redis::decode_key(&request.key)?;
-  let timeout = timeout(timeout_ms)?;
+  let timeout = timeout(decision.clamp_timeout_ms(timeout_ms))?;
   let pool = pool(&registry, &connection_string)?;
-  redis::create_key(&pool, database, key, new_key, timeout).await
+  let result = redis::create_key(&pool, database, key, new_key, timeout).await;
+  emit_nosql_audit("redis_create_key", meta, &request.kind, &decision, started, &result, Some(1));
+  result
 }
 
 /// 断开时去掉登记。最后一个引用没了，各库号上的连接随之关闭
 #[tauri::command]
 pub fn close_redis(connection_string: String, engines: State<'_, EngineRegistries>) -> bool {
+  engines.remove_connection_meta(&connection_string);
   engines.redis.remove(&connection_string)
 }
 

@@ -116,8 +116,48 @@ pub async fn ai_complete(
   request: crate::services::ai::AiRequest,
   registry: tauri::State<'_, AiRequestRegistry>,
 ) -> Result<String, QueryError> {
+  use crate::services::audit_sink::{
+    emit_audit_if_registered, AuditEvent, AuditEventInput, AuditOutcome,
+  };
   use crate::services::connection_service::credential_entry;
+  use crate::services::policy_gate::{
+    authorize_if_registered, ExecutionSurface, PolicyAction, PolicyRequest,
+  };
+  let started = std::time::Instant::now();
   crate::services::ai::validate_ai_endpoint_url(&request.base_url).map_err(QueryError::message)?;
+  let subject = format!("{} {}", request.model, request.base_url);
+  let decision = authorize_if_registered(|| PolicyRequest {
+    surface: ExecutionSurface::Gui,
+    connection: None,
+    action: PolicyAction::AiRequest {
+      base_url: request.base_url.clone(),
+      model: request.model.clone(),
+    },
+  })
+  .map_err(|denial| {
+    let denial_code = denial.code.clone();
+    let denial_message = denial.message.clone();
+    let policy_version = denial.policy_version.clone();
+    emit_audit_if_registered(|| {
+      AuditEvent::build(AuditEventInput {
+        surface: ExecutionSurface::Gui,
+        action: "ai_complete",
+        connection: None,
+        subject: &subject,
+        statement_count: 1,
+        outcome: AuditOutcome::Denied,
+        error_code: Some(denial_code),
+        error_message: Some(denial_message),
+        row_count: None,
+        byte_count: None,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+        approval_id: None,
+        policy_version,
+        masked: false,
+      })
+    });
+    denial.into_query_error()
+  })?;
   let account = ai_key_account(request.profile_id.as_deref()).map_err(QueryError::message)?;
   let is_local = crate::services::ai::is_local_ai_endpoint(&request.base_url);
   let base_url = request.base_url.clone();
@@ -139,10 +179,36 @@ pub async fn ai_complete(
   })?
   .map_err(QueryError::message)?;
   let request_id = request.request_id.clone();
-  run_cancellable_ai_task(&registry, request_id, async move {
+  let result = run_cancellable_ai_task(&registry, request_id, async move {
     crate::services::ai::complete(&request, &key).await
   })
-  .await
+  .await;
+  emit_audit_if_registered(|| {
+    let (outcome, error_code, error_message, byte_count) = match &result {
+      Ok(text) => (AuditOutcome::Ok, None, None, Some(text.len() as u64)),
+      Err(error) if error.message == crate::services::ai::AI_CANCELLED => {
+        (AuditOutcome::Cancelled, error.code.clone(), Some(error.message.clone()), None)
+      }
+      Err(error) => (AuditOutcome::Error, error.code.clone(), Some(error.message.clone()), None),
+    };
+    AuditEvent::build(AuditEventInput {
+      surface: ExecutionSurface::Gui,
+      action: "ai_complete",
+      connection: None,
+      subject: &subject,
+      statement_count: 1,
+      outcome,
+      error_code,
+      error_message,
+      row_count: None,
+      byte_count,
+      elapsed_ms: started.elapsed().as_millis() as u64,
+      approval_id: decision.approval_id.clone(),
+      policy_version: decision.policy_version.clone(),
+      masked: false,
+    })
+  });
+  result
 }
 
 #[cfg(not(feature = "ai"))]

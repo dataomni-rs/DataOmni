@@ -260,11 +260,12 @@ impl Opened {
   }
 
   /// 把一条已经过了语句门的语句的结果写进文件，同样在只读事务里、以回滚结束
-  pub(super) async fn export(
+  pub(super) async fn export_with_masker(
     &self,
     sql: &str,
     path: &Path,
     options: ExportOptions,
+    row_masker: Option<Arc<dyn crate::services::policy_gate::RowMasker>>,
   ) -> Result<ExportSummary, Failure> {
     let mut session = SessionConnection::acquire(self.pool_ref())
       .await
@@ -272,8 +273,16 @@ impl Opened {
     if let Some(begin) = self.begin {
       session.execute_unprepared(begin).await.map_err(Failure::Database)?;
     }
-    let summary =
-      export_writer::export_in(&mut session, sql, path, options, &mut |_| {}, &mut || false).await;
+    let summary = export_writer::export_in_with_masker(
+      &mut session,
+      sql,
+      path,
+      options,
+      row_masker,
+      &mut |_| {},
+      &mut || false,
+    )
+    .await;
     if self.begin.is_some() {
       let _ = session.execute_unprepared("ROLLBACK").await;
     }
@@ -697,9 +706,12 @@ mod tests {
     }))
     .expect("options");
     let opened = open(&profile, None).await.unwrap_or_else(|_| panic!("open"));
-    let read = opened.export("SELECT 1 AS n", &dir.join("read.csv"), options.clone()).await;
-    let advanced =
-      opened.export("SELECT nextval('om_cli_seq')", &dir.join("seq.csv"), options).await;
+    let read = opened
+      .export_with_masker("SELECT 1 AS n", &dir.join("read.csv"), options.clone(), None)
+      .await;
+    let advanced = opened
+      .export_with_masker("SELECT nextval('om_cli_seq')", &dir.join("seq.csv"), options, None)
+      .await;
     opened.close().await;
     assert!(read.is_ok(), "an export of a read works");
     match advanced {
