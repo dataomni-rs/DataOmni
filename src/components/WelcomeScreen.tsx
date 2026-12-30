@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, ArrowDownToLine, ArrowUpFromLine, CheckCircle2, Database, Edit, FileUp, Loader2, Plus, X } from 'lucide-react';
 import { clsx } from 'clsx';
+import { uiExtensionSlot } from '@dataomni/ui-extension';
+import type { EditionInfo } from '../enterprise/slot';
 import { useConnectionStore } from '../stores/connectionStore';
 import { useProfileConnector } from '../hooks/useProfileConnector';
 import { orderProfilesByRecency } from '../utils/connectionRecency';
@@ -32,10 +34,12 @@ interface WelcomeScreenProps {
  */
 export function WelcomeScreen({ onConnect, onEdit }: WelcomeScreenProps) {
   const t = useLanguageStore((state) => state.t);
+  const language = useLanguageStore((state) => state.resolved);
   const connections = useConnectionStore((state) => state.connections);
   const loadConnections = useConnectionStore((state) => state.loadConnections);
   const loadError = useConnectionStore((state) => state.loadError);
   const { connect, openDatabaseFile, connectingProfileId, error, clearError } = useProfileConnector();
+  const [edition, setEdition] = useState<EditionInfo>({ productName: 'DataOmni', offlineMode: false });
   // 导入 / 导出的结果就写在这一页上：插件的 message 框在 macOS 打包版里不弹（见 dialogUsage.test.ts）
   const [transfer, setTransfer] = useState<{ failed: boolean; text: string } | null>(null);
   const [pendingImport, setPendingImport] = useState<ParsedConnectionImport | null>(null);
@@ -57,6 +61,20 @@ export function WelcomeScreen({ onConnect, onEdit }: WelcomeScreenProps) {
     });
   }, [loadConnections]);
 
+  useEffect(() => {
+    if (!uiExtensionSlot.enabled) {
+      return;
+    }
+    let cancelled = false;
+    uiExtensionSlot
+      .loadEditionInfo()
+      .then((value) => !cancelled && setEdition(value))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // 最近用过的排前面；排序只在列表变化时算一次
   const ordered = useMemo(() => orderProfilesByRecency(connections), [connections]);
 
@@ -66,7 +84,14 @@ export function WelcomeScreen({ onConnect, onEdit }: WelcomeScreenProps) {
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-auto">
       <div className="mx-auto flex min-h-0 w-full max-w-lg flex-1 flex-col px-6 pb-10 pt-16">
-        <h1 className="shrink-0 text-lg font-semibold text-fg">DataOmni</h1>
+        <div className="flex shrink-0 items-center gap-2">
+          <h1 className="text-lg font-semibold text-fg">{edition.productName}</h1>
+          {edition.badgeLabel && (
+            <span className="rounded-control border border-accent-line bg-accent-soft px-1.5 py-0.5 text-[11px] font-medium text-accent">
+              {edition.badgeLabel}
+            </span>
+          )}
+        </div>
         <p className="mt-1 shrink-0 text-xs text-fg-subtle">{t('welcome.hint')}</p>
 
         {/* 不给关：读不出来时列表是空的，关掉之后就又像是连接全丢了 */}
@@ -189,7 +214,7 @@ export function WelcomeScreen({ onConnect, onEdit }: WelcomeScreenProps) {
         </div>
 
         {/* 导入导出不常用，放在下面一行、用文字按钮：和上面两个挤一行时，英文、中文都会折成两行 */}
-        <div className="mt-2 flex shrink-0 gap-3 text-xs">
+        <div className="mt-2 flex shrink-0 flex-wrap items-center gap-3 text-xs">
           <button
             type="button"
             onClick={() =>
@@ -215,6 +240,14 @@ export function WelcomeScreen({ onConnect, onEdit }: WelcomeScreenProps) {
               <ArrowUpFromLine size={12} />
               <span>{t('welcome.exportConnections')}</span>
             </button>
+          )}
+          {uiExtensionSlot.WelcomeActions && (
+            <uiExtensionSlot.WelcomeActions
+              language={language}
+              hasConnections={ordered.length > 0}
+              onReloadConnections={loadConnections}
+              onStatusMessage={setTransfer}
+            />
           )}
         </div>
       </div>

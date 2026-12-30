@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
 import { useShallow } from 'zustand/react/shallow';
+import { uiExtensionSlot } from '@dataomni/ui-extension';
 import {
   Plus,
   Database,
@@ -60,6 +61,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onCollapse
 }) => {
   const t = useLanguageStore((state) => state.t);
+  const language = useLanguageStore((state) => state.resolved);
   const { connections, loadConnections, deleteConnection } = useConnectionStore(useShallow((state) => ({
     connections: state.connections,
     loadConnections: state.loadConnections,
@@ -377,6 +379,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {t('history.open')}
           </button>
         )}
+        {uiExtensionSlot.SidebarEntry && <uiExtensionSlot.SidebarEntry language={language} />}
         <button
           type="button"
           onClick={() => {

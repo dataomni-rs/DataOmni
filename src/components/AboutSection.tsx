@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { uiExtensionSlot } from '@dataomni/ui-extension';
+import type { EditionInfo } from '../enterprise/slot';
 import { useLanguageStore } from '../stores/languageStore';
 import { describeError } from '../utils/describeError';
 import { diagnosticsReport, loadDiagnostics, type Diagnostics } from '../utils/diagnostics';
@@ -17,6 +19,7 @@ export function AboutSection() {
   const t = useLanguageStore((state) => state.t);
   const language = useLanguageStore((state) => state.resolved);
   const [info, setInfo] = useState<Diagnostics | null>(null);
+  const [edition, setEdition] = useState<EditionInfo>({ productName: 'DataOmni', offlineMode: false });
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [checkUpdates, setCheckUpdates] = useState(() => loadUpdateCheck().enabled);
@@ -26,6 +29,12 @@ export function AboutSection() {
     loadDiagnostics()
       .then((value) => !cancelled && setInfo(value))
       .catch((caught) => !cancelled && setError(describeError(caught)));
+    if (uiExtensionSlot.enabled) {
+      uiExtensionSlot
+        .loadEditionInfo()
+        .then((value) => !cancelled && setEdition(value))
+        .catch(() => {});
+    }
     return () => {
       cancelled = true;
     };
@@ -58,24 +67,26 @@ export function AboutSection() {
       <h3 className="text-sm font-medium text-fg">{t('settings.about.title')}</h3>
       <p className="mt-1 text-xs leading-relaxed text-fg-muted">{t('settings.about.description')}</p>
       <p className="mt-3 px-2 text-sm text-fg">
-        {info ? `DataOmni ${info.app_version}` : 'DataOmni'}
+        {info ? `${edition.productName} ${info.app_version}` : edition.productName}
       </p>
-      <label className="mt-2 flex items-center justify-between gap-3 rounded-control px-2 py-1.5 hover:bg-surface-hover">
-        <span className="min-w-0">
-          <span className="block text-sm text-fg">{t('settings.about.checkUpdates')}</span>
-          <span className="block text-xs text-fg-subtle">{t('settings.about.checkUpdatesNote')}</span>
-        </span>
-        <input
-          type="checkbox"
-          checked={checkUpdates}
-          onChange={(event) => {
-            const enabled = event.target.checked;
-            saveUpdateCheck({ ...loadUpdateCheck(), enabled });
-            setCheckUpdates(enabled);
-          }}
-          className="shrink-0"
-        />
-      </label>
+      {!edition.offlineMode && (
+        <label className="mt-2 flex items-center justify-between gap-3 rounded-control px-2 py-1.5 hover:bg-surface-hover">
+          <span className="min-w-0">
+            <span className="block text-sm text-fg">{t('settings.about.checkUpdates')}</span>
+            <span className="block text-xs text-fg-subtle">{t('settings.about.checkUpdatesNote')}</span>
+          </span>
+          <input
+            type="checkbox"
+            checked={checkUpdates}
+            onChange={(event) => {
+              const enabled = event.target.checked;
+              saveUpdateCheck({ ...loadUpdateCheck(), enabled });
+              setCheckUpdates(enabled);
+            }}
+            className="shrink-0"
+          />
+        </label>
+      )}
       {info?.log_file && (
         <p className="mt-1 select-text break-all px-2 font-mono text-xs text-fg-subtle">{info.log_file}</p>
       )}

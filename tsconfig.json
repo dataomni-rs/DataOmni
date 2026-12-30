@@ -18,7 +18,10 @@
     "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "noFallthroughCasesInSwitch": true
+    "noFallthroughCasesInSwitch": true,
+    "paths": {
+      "@dataomni/ui-extension": ["./src/enterprise/communityStub.ts"]
+    }
   },
   "include": ["src"],
   /* 代码生成的语料（生成出来的实体），由 scripts/codegen-verify.sh 对着真的 typeorm 编译 */
