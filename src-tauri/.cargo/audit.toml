@@ -13,6 +13,7 @@
 # - rustix 1.1.5 -> 1.1.6（RUSTSEC-2026-0486 unsound）
 # - quinn-proto 0.11.18 -> 0.11.19、quinn-udp 0.5.15 -> 0.5.16（RUSTSEC-2026-0523 / 0524 / 0538）
 # - russh 0.63.3 -> 0.65.1（RUSTSEC-2026-0495）
+# - zbus 5.19.0 -> 5.19.2、zvariant 5.15.0 -> 5.15.2（RUSTSEC-2026-0724 / 0740 / 0741）
 #
 # 以下为尚无上游替代版本的传递依赖，逐条说明不可利用或不影响本应用的理由：
 
@@ -37,17 +38,11 @@ ignore = [
   # 功能已合入 rustls-pki-types，原 crate 归档但无安全漏洞。等 neo4j 升级依赖后移除。
   "RUSTSEC-2025-0134",
 
-  # zbus_names 4.3.4 / zvariant 5.15.0 / zvariant_derive 5.15.0（经 tauri-plugin-opener 2.5.5 与 keyring -> secret-service 5.2.0 -> zbus 5）：
+  # zbus_names 4.3.4 / zvariant 5.15.2 / zvariant_derive 5.15.0（经 tauri-plugin-opener 2.5.5 与 keyring -> secret-service 5.2.0 -> zbus 5）：
   # 上游已迁入 zbus 6，仅标记旧版本 unmaintained，无已知漏洞。等 tauri-plugin-opener 与 secret-service 升至 zbus 6 后移除。
   "RUSTSEC-2026-0370",
   "RUSTSEC-2026-0371",
   "RUSTSEC-2026-0372",
-
-  # zbus 5.19.0（Linux/BSD 侧经 tauri-plugin-opener 2.5.5 与 keyring 4.2.0 -> secret-service 5.2.0 引入；上游稳定版尚未升至 zbus >=6.9.0）：
-  # RUSTSEC-2026-0724（GHSA-pw6x-mf6v-82h4，CVSS 5.5，AV:L/C:N/I:N/A:H）：收到未知头字段/标志的 D-Bus 消息时会断开连接。
-  # macOS / Windows 不编译 zbus；Linux 侧本应用仅作为单用户桌面客户端连接当前用户的私有 session bus，不注册 system bus 服务，
-  # 且漏洞仅影响连接可用性，不涉及凭据泄露或篡改。等 tauri-plugin-opener 与 keyring 稳定版升至 zbus >=6.9.0 后移除。
-  "RUSTSEC-2026-0724",
 
   # glib 0.18.5（Linux 侧 wry / webkit2gtk 2.0.2 -> gtk 0.18）：
   # VariantStrIter 的 Iterator 实现存在 unsound（RUSTSEC-2024-0429），本应用及 Tauri/wry 均不调用 VariantStrIter。
