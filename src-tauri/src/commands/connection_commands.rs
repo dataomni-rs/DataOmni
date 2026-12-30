@@ -1,10 +1,18 @@
 use crate::models::{ConnectionProfile, DatabaseType};
+use crate::services::audit_sink::{
+  audit_sink, emit_audit_if_registered, AuditEvent, AuditEventInput, AuditOutcome,
+};
 use crate::services::mongodb::MongoTarget;
+use crate::services::policy_gate::{
+  authorize_if_registered, mask_index_row, mask_query_row, policy_gate, ExecutionSurface,
+  PolicyAction, PolicyConnection, PolicyDecision, PolicyRequest,
+};
 use crate::services::{
   sql_server, ssh_tunnel, ConnectionService, EngineRegistries, SqlServerPool, SqlServerTarget,
   TunnelRegistry,
 };
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 use tauri::{AppHandle, State};
 
 // 全局连接服务状态（Arc 包装以支持把钥匙串与磁盘 I/O 移入 spawn_blocking，B5）
@@ -270,6 +278,7 @@ pub async fn test_connection(
   // 连接串必须和执行查询那条路算出来的**逐字节相同**（有隧道时指向本地转发
   // 端口、有外部动态凭据稳定身份时复用同一 `pool_identity`）——两边都走 `pool_key_via`
   let connection_string = resolved.pool_key_via(local_port, pool_identity.as_deref());
+  let policy_meta = (!is_draft).then(|| PolicyConnection::from_profile(&resolved));
 
   let outcome: Result<(), String> = async {
     if resolved.db_type == DatabaseType::SqlServer {
@@ -423,7 +432,84 @@ pub async fn test_connection(
   }
 
   outcome?;
+  if let Some(meta) = policy_meta {
+    engines.register_connection_meta(connection_string.clone(), meta);
+  }
   Ok(connection_string)
+}
+
+fn authorize_catalog_select(
+  engines: &EngineRegistries,
+  connection_string: &str,
+  sql: &str,
+) -> Result<(PolicyDecision, Option<PolicyConnection>, Instant), crate::services::QueryError> {
+  let started = Instant::now();
+  let connection = if policy_gate().is_some() || audit_sink().is_some() {
+    engines.connection_meta(connection_string)
+  } else {
+    None
+  };
+  let decision = authorize_if_registered(|| PolicyRequest {
+    surface: ExecutionSurface::Gui,
+    connection: connection.clone(),
+    action: PolicyAction::CatalogSelect { sql: sql.to_string() },
+  })
+  .map_err(|denial| {
+    let denial_code = denial.code.clone();
+    let denial_message = denial.message.clone();
+    let policy_version = denial.policy_version.clone();
+    emit_audit_if_registered(|| {
+      AuditEvent::build(AuditEventInput {
+        surface: ExecutionSurface::Gui,
+        action: "catalog_select",
+        connection: connection.clone(),
+        subject: sql,
+        statement_count: 1,
+        outcome: AuditOutcome::Denied,
+        error_code: Some(denial_code),
+        error_message: Some(denial_message),
+        row_count: None,
+        byte_count: None,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+        approval_id: None,
+        policy_version,
+        masked: false,
+      })
+    });
+    denial.into_query_error()
+  })?;
+  Ok((decision, connection, started))
+}
+
+fn emit_catalog_audit<T>(
+  connection: Option<PolicyConnection>,
+  sql: &str,
+  decision: &PolicyDecision,
+  started: Instant,
+  result: &Result<Vec<T>, crate::services::QueryError>,
+) {
+  emit_audit_if_registered(|| {
+    let (outcome, error_code, error_message, row_count) = match result {
+      Ok(rows) => (AuditOutcome::Ok, None, None, Some(rows.len() as u64)),
+      Err(error) => (AuditOutcome::Error, error.code.clone(), Some(error.message.clone()), None),
+    };
+    AuditEvent::build(AuditEventInput {
+      surface: ExecutionSurface::Gui,
+      action: "catalog_select",
+      connection,
+      subject: sql,
+      statement_count: 1,
+      outcome,
+      error_code,
+      error_message,
+      row_count,
+      byte_count: None,
+      elapsed_ms: started.elapsed().as_millis() as u64,
+      approval_id: decision.approval_id.clone(),
+      policy_version: decision.policy_version.clone(),
+      masked: decision.row_masker.is_some(),
+    })
+  });
 }
 
 /// MySQL / PostgreSQL / SQLite 的目录查询（取出池子副本后立即释放注册表锁）
@@ -434,13 +520,22 @@ pub async fn sqlx_select(
   params: Vec<serde_json::Value>,
   engines: State<'_, EngineRegistries>,
 ) -> Result<Vec<indexmap::IndexMap<String, serde_json::Value>>, crate::services::QueryError> {
+  let (decision, policy_conn, started) =
+    authorize_catalog_select(&engines, &connection_string, &sql)?;
   let pool =
     crate::services::sqlx_pool::shared(&engines.sqlx, &connection_string).ok_or_else(|| {
       crate::services::QueryError::message(
         crate::commands::database_commands::DB_SESSION_NOT_CONNECTED,
       )
     })?;
-  crate::services::sqlx_pool::select(&pool, &sql, params).await
+  let mut result = crate::services::sqlx_pool::select(&pool, &sql, params).await;
+  if let (Ok(rows), Some(masker)) = (&mut result, decision.row_masker.as_deref()) {
+    for row in rows.iter_mut() {
+      mask_index_row(masker, row);
+    }
+  }
+  emit_catalog_audit(policy_conn, &sql, &decision, started, &result);
+  result
 }
 
 /// 摘掉并在后台异步关闭 sqlx 池子，避免借出的挂起连接阻塞断开操作
@@ -449,6 +544,7 @@ pub async fn close_sqlx_pool(
   connection_string: String,
   engines: State<'_, EngineRegistries>,
 ) -> Result<bool, String> {
+  engines.remove_connection_meta(&connection_string);
   Ok(crate::services::sqlx_pool::close(&engines.sqlx, &connection_string))
 }
 
@@ -461,12 +557,21 @@ pub async fn sql_server_select(
   params: Vec<serde_json::Value>,
   engines: State<'_, EngineRegistries>,
 ) -> Result<Vec<crate::services::QueryRow>, crate::services::QueryError> {
+  let (decision, policy_conn, started) =
+    authorize_catalog_select(&engines, &connection_string, &sql)?;
   let pool = engines.sql_server.get(&connection_string).ok_or_else(|| {
     crate::services::QueryError::message(
       crate::commands::database_commands::DB_SESSION_NOT_CONNECTED,
     )
   })?;
-  pool.select(&sql, &params).await
+  let mut result = pool.select(&sql, &params).await;
+  if let (Ok(rows), Some(masker)) = (&mut result, decision.row_masker.as_deref()) {
+    for row in rows.iter_mut() {
+      mask_query_row(masker, row);
+    }
+  }
+  emit_catalog_audit(policy_conn, &sql, &decision, started, &result);
+  result
 }
 
 /// Oracle 连接上的目录查询。与 `sql_server_select` 同一个角色、同一种返回形状
@@ -477,16 +582,26 @@ pub async fn oracle_select(
   params: Vec<serde_json::Value>,
   engines: State<'_, EngineRegistries>,
 ) -> Result<Vec<crate::services::QueryRow>, crate::services::QueryError> {
+  let (decision, policy_conn, started) =
+    authorize_catalog_select(&engines, &connection_string, &sql)?;
   let pool = engines.oracle.get(&connection_string).ok_or_else(|| {
     crate::services::QueryError::message(
       crate::commands::database_commands::DB_SESSION_NOT_CONNECTED,
     )
   })?;
-  pool.select(&sql, &params).await
+  let mut result = pool.select(&sql, &params).await;
+  if let (Ok(rows), Some(masker)) = (&mut result, decision.row_masker.as_deref()) {
+    for row in rows.iter_mut() {
+      mask_query_row(masker, row);
+    }
+  }
+  emit_catalog_audit(policy_conn, &sql, &decision, started, &result);
+  result
 }
 
 #[tauri::command]
 pub fn close_oracle(connection_string: String, engines: State<'_, EngineRegistries>) -> bool {
+  engines.remove_connection_meta(&connection_string);
   engines.oracle.remove(&connection_string)
 }
 
@@ -498,16 +613,26 @@ pub async fn dameng_select(
   params: Vec<serde_json::Value>,
   engines: State<'_, EngineRegistries>,
 ) -> Result<Vec<crate::services::QueryRow>, crate::services::QueryError> {
+  let (decision, policy_conn, started) =
+    authorize_catalog_select(&engines, &connection_string, &sql)?;
   let pool = engines.dameng.get(&connection_string).ok_or_else(|| {
     crate::services::QueryError::message(
       crate::commands::database_commands::DB_SESSION_NOT_CONNECTED,
     )
   })?;
-  pool.select(&sql, &params).await
+  let mut result = pool.select(&sql, &params).await;
+  if let (Ok(rows), Some(masker)) = (&mut result, decision.row_masker.as_deref()) {
+    for row in rows.iter_mut() {
+      mask_query_row(masker, row);
+    }
+  }
+  emit_catalog_audit(policy_conn, &sql, &decision, started, &result);
+  result
 }
 
 #[tauri::command]
 pub fn close_dameng(connection_string: String, engines: State<'_, EngineRegistries>) -> bool {
+  engines.remove_connection_meta(&connection_string);
   engines.dameng.remove(&connection_string)
 }
 
@@ -531,12 +656,21 @@ pub async fn duckdb_select(
   params: Vec<serde_json::Value>,
   engines: State<'_, EngineRegistries>,
 ) -> Result<Vec<crate::services::QueryRow>, crate::services::QueryError> {
+  let (decision, policy_conn, started) =
+    authorize_catalog_select(&engines, &connection_string, &sql)?;
   let pool = engines.duckdb.get(&connection_string).ok_or_else(|| {
     crate::services::QueryError::message(
       crate::commands::database_commands::DB_SESSION_NOT_CONNECTED,
     )
   })?;
-  pool.select(&sql, &params).await
+  let mut result = pool.select(&sql, &params).await;
+  if let (Ok(rows), Some(masker)) = (&mut result, decision.row_masker.as_deref()) {
+    for row in rows.iter_mut() {
+      mask_query_row(masker, row);
+    }
+  }
+  emit_catalog_audit(policy_conn, &sql, &decision, started, &result);
+  result
 }
 
 /// ClickHouse 连接上的目录查询。与 `sql_server_select` 同一个角色、同一种返回形状；
@@ -548,17 +682,27 @@ pub async fn clickhouse_select(
   params: Vec<serde_json::Value>,
   engines: State<'_, EngineRegistries>,
 ) -> Result<Vec<crate::services::QueryRow>, crate::services::QueryError> {
+  let (decision, policy_conn, started) =
+    authorize_catalog_select(&engines, &connection_string, &sql)?;
   let pool = engines.clickhouse.get(&connection_string).ok_or_else(|| {
     crate::services::QueryError::message(
       crate::commands::database_commands::DB_SESSION_NOT_CONNECTED,
     )
   })?;
-  pool.select(&sql, &params).await
+  let mut result = pool.select(&sql, &params).await;
+  if let (Ok(rows), Some(masker)) = (&mut result, decision.row_masker.as_deref()) {
+    for row in rows.iter_mut() {
+      mask_query_row(masker, row);
+    }
+  }
+  emit_catalog_audit(policy_conn, &sql, &decision, started, &result);
+  result
 }
 
 /// 断开时去掉登记的客户端。会话连接由 `release_database_session` 另行释放
 #[tauri::command]
 pub fn close_clickhouse(connection_string: String, engines: State<'_, EngineRegistries>) -> bool {
+  engines.remove_connection_meta(&connection_string);
   engines.clickhouse.remove(&connection_string)
 }
 
@@ -566,6 +710,7 @@ pub fn close_clickhouse(connection_string: String, engines: State<'_, EngineRegi
 /// 库才真的关上、文件锁才还回去
 #[tauri::command]
 pub fn close_duckdb(connection_string: String, engines: State<'_, EngineRegistries>) -> bool {
+  engines.remove_connection_meta(&connection_string);
   engines.duckdb.remove(&connection_string)
 }
 
@@ -573,6 +718,7 @@ pub fn close_duckdb(connection_string: String, engines: State<'_, EngineRegistri
 /// `release_database_session` 另行释放。
 #[tauri::command]
 pub fn close_sql_server(connection_string: String, engines: State<'_, EngineRegistries>) -> bool {
+  engines.remove_connection_meta(&connection_string);
   engines.sql_server.remove(&connection_string)
 }
 

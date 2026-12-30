@@ -6,6 +6,7 @@ pub(super) fn dictionary(
   rest: &[String],
   config_dir: Option<&Path>,
   log_dir: Option<&Path>,
+  surface: ExecutionSurface,
 ) -> Result<String, CliError> {
   let [connection] = rest else {
     return Err(CliError::usage(USAGE_DICTIONARY));
@@ -13,8 +14,22 @@ pub(super) fn dictionary(
   let service = open_service(config_dir)?;
   let profile = find_open(&service, connection)?;
   let started = Instant::now();
-  let outcome = run_dictionary(&service, &profile, config_dir);
-  audit::record(log_dir, "dictionary", &profile.name, "", &outcome, started.elapsed());
+  let outcome = authorize_cli(
+    surface,
+    Some(&profile),
+    PolicyAction::CatalogSelect { sql: "dictionary".to_string() },
+  )
+  .and_then(|_| run_dictionary(&service, &profile, config_dir));
+  audit::record_for_profile(
+    log_dir,
+    surface,
+    "dictionary",
+    &profile,
+    "",
+    &outcome,
+    started.elapsed(),
+    false,
+  );
   outcome
 }
 
@@ -94,6 +109,7 @@ pub(super) fn ddl(
   rest: &[String],
   config_dir: Option<&Path>,
   log_dir: Option<&Path>,
+  surface: ExecutionSurface,
 ) -> Result<Value, CliError> {
   let arguments = parse_schema_arguments(rest)?;
   let Some(table) = arguments.table.clone() else {
@@ -102,8 +118,22 @@ pub(super) fn ddl(
   let service = open_service(config_dir)?;
   let profile = find_open(&service, &arguments.connection)?;
   let started = Instant::now();
-  let outcome = run_ddl(&service, &profile, &table, arguments.schema.as_deref(), config_dir);
-  audit::record(log_dir, "ddl", &profile.name, &table, &outcome, started.elapsed());
+  let outcome = authorize_cli(
+    surface,
+    Some(&profile),
+    PolicyAction::CatalogSelect { sql: format!("ddl {table}") },
+  )
+  .and_then(|_| run_ddl(&service, &profile, &table, arguments.schema.as_deref(), config_dir));
+  audit::record_for_profile(
+    log_dir,
+    surface,
+    "ddl",
+    &profile,
+    &table,
+    &outcome,
+    started.elapsed(),
+    false,
+  );
   let statements = outcome?;
   let ddl: Vec<String> = statements
     .iter()
@@ -249,6 +279,7 @@ pub(super) fn diff_command(
   rest: &[String],
   config_dir: Option<&Path>,
   log_dir: Option<&Path>,
+  surface: ExecutionSurface,
 ) -> Result<Output, CliError> {
   let arguments = parse_diff_arguments(rest)?;
   let service = open_service(config_dir)?;
@@ -261,9 +292,54 @@ pub(super) fn diff_command(
   let source_profile = find_open(&service, &arguments.source).map_err(|_| bilateral_not_found())?;
   let target_profile = find_open(&service, &arguments.target).map_err(|_| bilateral_not_found())?;
   let started = Instant::now();
-  let outcome = run_diff(&service, &source_profile, &target_profile, arguments.timeout, config_dir);
   let label = format!("{} -> {}", source_profile.name, target_profile.name);
+  let outcome = authorize_cli(
+    surface,
+    Some(&source_profile),
+    PolicyAction::CatalogSelect { sql: format!("diff {label}") },
+  )
+  .and_then(|_| {
+    authorize_cli(
+      surface,
+      Some(&target_profile),
+      PolicyAction::CatalogSelect { sql: format!("diff {label}") },
+    )
+  })
+  .and_then(|_| {
+    run_diff(&service, &source_profile, &target_profile, arguments.timeout, config_dir)
+  });
   audit::record(log_dir, "diff", &label, "", &outcome, started.elapsed());
+  crate::services::audit_sink::emit_audit_if_registered(|| {
+    let (audit_outcome, error_code, error_message) = match &outcome {
+      Ok(_) => (crate::services::audit_sink::AuditOutcome::Ok, None, None),
+      Err(err) if err.exit == Exit::Refused => (
+        crate::services::audit_sink::AuditOutcome::Denied,
+        Some(err.kind.to_string()),
+        Some(err.message.clone()),
+      ),
+      Err(err) => (
+        crate::services::audit_sink::AuditOutcome::Error,
+        Some(err.kind.to_string()),
+        Some(err.message.clone()),
+      ),
+    };
+    crate::services::audit_sink::AuditEvent::build(crate::services::audit_sink::AuditEventInput {
+      surface,
+      action: "cli_diff",
+      connection: Some(PolicyConnection::from_profile(&source_profile)),
+      subject: &label,
+      statement_count: 1,
+      outcome: audit_outcome,
+      error_code,
+      error_message,
+      row_count: None,
+      byte_count: None,
+      elapsed_ms: started.elapsed().as_millis() as u64,
+      approval_id: None,
+      policy_version: None,
+      masked: false,
+    })
+  });
   let report = outcome?;
   match arguments.format {
     DiffFormat::Markdown => Ok(Output::Markdown(diff::render_markdown(
@@ -391,14 +467,29 @@ pub(super) fn schema(
   rest: &[String],
   config_dir: Option<&Path>,
   log_dir: Option<&Path>,
+  surface: ExecutionSurface,
 ) -> Result<Value, CliError> {
   let arguments = parse_schema_arguments(rest)?;
   let service = open_service(config_dir)?;
   let profile = find_open(&service, &arguments.connection)?;
   let started = Instant::now();
-  let outcome = run_schema(&service, &profile, &arguments, config_dir);
   let subject = arguments.table.as_deref().unwrap_or("");
-  audit::record(log_dir, "schema", &profile.name, subject, &outcome, started.elapsed());
+  let outcome = authorize_cli(
+    surface,
+    Some(&profile),
+    PolicyAction::CatalogSelect { sql: format!("schema {subject}") },
+  )
+  .and_then(|_| run_schema(&service, &profile, &arguments, config_dir));
+  audit::record_for_profile(
+    log_dir,
+    surface,
+    "schema",
+    &profile,
+    subject,
+    &outcome,
+    started.elapsed(),
+    false,
+  );
   outcome
 }
 

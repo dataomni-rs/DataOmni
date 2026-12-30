@@ -29,6 +29,10 @@ use runtime::*;
 use crate::models::{ConnectionProfile, DatabaseType};
 use crate::services::app_identity::app_identity;
 use crate::services::connection_service::{app_config_dir, ConnectionService};
+use crate::services::policy_gate::{
+  authorize_if_registered, mask_execution_result, ExecutionSurface, PolicyAction, PolicyConnection,
+  PolicyDecision, PolicyRequest,
+};
 use crate::services::query_executor::QueryExecutionResult;
 use crate::services::read_only_gate;
 use crate::services::ssh_tunnel::TunnelRegistry;
@@ -202,10 +206,25 @@ pub(crate) const GUIDE: &str = include_str!("guide.md");
 
 pub(crate) use audit::{read_audit_log_from, AuditLogEntry, AUDIT_FILE, MAX_AUDIT_ENTRIES};
 
-/// 命令行读写的两个目录。测试换成临时目录，不碰本机真实的配置与日志
+/// 命令行读写的两个目录与入口形态（CLI / MCP）。测试换成临时目录，不碰本机真实的配置与日志
 struct Dirs {
   config: Option<PathBuf>,
   log: Option<PathBuf>,
+  surface: ExecutionSurface,
+}
+
+/// 在 CLI / MCP 路径执行进程级策略门禁；开源默认未注册时零分配直接放行。
+pub(super) fn authorize_cli(
+  surface: ExecutionSurface,
+  profile: Option<&ConnectionProfile>,
+  action: PolicyAction,
+) -> Result<PolicyDecision, CliError> {
+  authorize_if_registered(|| PolicyRequest {
+    surface,
+    connection: profile.map(PolicyConnection::from_profile),
+    action,
+  })
+  .map_err(|denial| CliError::refused(denial.to_string()))
 }
 
 /// 和 Tauri 的 `PathResolver::app_log_dir` 同一个算法，按当前进程身份隔离日志目录
@@ -300,7 +319,7 @@ pub fn run(args: &[String]) -> i32 {
   let stderr = std::io::stderr();
   let stderr_is_tty = stderr.is_terminal();
   let env = format::TermEnv::from_process();
-  let dirs = Dirs { config: app_config_dir(), log: app_log_dir() };
+  let dirs = Dirs { config: app_config_dir(), log: app_log_dir(), surface: ExecutionSurface::Cli };
   run_with_io(
     args,
     &dirs,
@@ -326,7 +345,7 @@ pub fn serve_mcp(args: &[String]) -> i32 {
   // 常驻进程里不能因为钥匙串弹框没人点就退出：整个服务会断掉，Agent 那边只看到「服务没了」。
   // 改为一直等，用户点了「始终允许」这次调用就接着跑
   KEYCHAIN_DEADLINE_EXITS.store(false, Ordering::SeqCst);
-  let dirs = Dirs { config: app_config_dir(), log: app_log_dir() };
+  let dirs = Dirs { config: app_config_dir(), log: app_log_dir(), surface: ExecutionSurface::Mcp };
   let stdin = std::io::stdin();
   mcp::serve(&mut stdin.lock(), &mut stdout.lock(), &dirs)
 }
@@ -501,24 +520,33 @@ fn dispatch(args: &[String], dirs: &Dirs) -> Result<Output, CliError> {
     }
     "connections" => {
       no_arguments(command, rest)?;
+      authorize_cli(
+        dirs.surface,
+        None,
+        PolicyAction::CatalogSelect { sql: "connections".to_string() },
+      )?;
       let service = open_service(config_dir)?;
       Ok(Output::Json(list_open(&service)))
     }
-    "query" => query(rest, config_dir, dirs.log.as_deref()).map(Output::Json),
-    "diff" => diff_command(rest, config_dir, dirs.log.as_deref()),
-    "schema" => schema(rest, config_dir, dirs.log.as_deref()).map(Output::Json),
-    "explain" => explain(rest, config_dir, dirs.log.as_deref()).map(Output::Json),
-    "test" => test(rest, config_dir, dirs.log.as_deref()).map(Output::Json),
-    "dictionary" => dictionary(rest, config_dir, dirs.log.as_deref()).map(Output::Markdown),
-    "mongo" => mongo(rest, config_dir, dirs.log.as_deref()).map(Output::Json),
-    "redis" => redis(rest, config_dir, dirs.log.as_deref()).map(Output::Json),
-    "neo4j" => neo4j(rest, config_dir, dirs.log.as_deref()).map(Output::Json),
-    "es" => es(rest, config_dir, dirs.log.as_deref()).map(Output::Json),
+    "query" => query(rest, config_dir, dirs.log.as_deref(), dirs.surface).map(Output::Json),
+    "diff" => diff_command(rest, config_dir, dirs.log.as_deref(), dirs.surface),
+    "schema" => schema(rest, config_dir, dirs.log.as_deref(), dirs.surface).map(Output::Json),
+    "explain" => explain(rest, config_dir, dirs.log.as_deref(), dirs.surface).map(Output::Json),
+    "test" => test(rest, config_dir, dirs.log.as_deref(), dirs.surface).map(Output::Json),
+    "dictionary" => {
+      dictionary(rest, config_dir, dirs.log.as_deref(), dirs.surface).map(Output::Markdown)
+    }
+    "mongo" => mongo(rest, config_dir, dirs.log.as_deref(), dirs.surface).map(Output::Json),
+    "redis" => redis(rest, config_dir, dirs.log.as_deref(), dirs.surface).map(Output::Json),
+    "neo4j" => neo4j(rest, config_dir, dirs.log.as_deref(), dirs.surface).map(Output::Json),
+    "es" => es(rest, config_dir, dirs.log.as_deref(), dirs.surface).map(Output::Json),
     "csv-preview" => csv_preview(rest).map(Output::Json),
-    "export" => export(rest, config_dir, dirs.log.as_deref()).map(Output::Json),
-    "profile" => profile_command(rest, config_dir, dirs.log.as_deref()).map(Output::Json),
-    "ddl" => ddl(rest, config_dir, dirs.log.as_deref()).map(Output::Json),
-    "backup" => backup(rest, config_dir, dirs.log.as_deref()).map(Output::Json),
+    "export" => export(rest, config_dir, dirs.log.as_deref(), dirs.surface).map(Output::Json),
+    "profile" => {
+      profile_command(rest, config_dir, dirs.log.as_deref(), dirs.surface).map(Output::Json)
+    }
+    "ddl" => ddl(rest, config_dir, dirs.log.as_deref(), dirs.surface).map(Output::Json),
+    "backup" => backup(rest, config_dir, dirs.log.as_deref(), dirs.surface).map(Output::Json),
     other => Err(CliError::usage(format!("unknown command {other}; run `dataomni --help`"))),
   }
 }
@@ -546,15 +574,46 @@ fn mongo(
   rest: &[String],
   config_dir: Option<&Path>,
   log_dir: Option<&Path>,
+  surface: ExecutionSurface,
 ) -> Result<Value, CliError> {
   let arguments = mongo::parse(rest)?;
   let service = open_service(config_dir)?;
   let profile = find_open(&service, &arguments.connection)?;
   let started = Instant::now();
-  let outcome = run_mongo(&service, &profile, &arguments);
   let command = arguments.command();
-  audit::record(log_dir, command, &profile.name, &arguments.subject, &outcome, started.elapsed());
-  let body = outcome?;
+  let outcome = authorize_cli(
+    surface,
+    Some(&profile),
+    PolicyAction::NoSqlOperation {
+      operation: command.to_string(),
+      target: profile.name.clone(),
+      is_write: false,
+      detail: arguments.subject.clone(),
+      approval_token: None,
+    },
+  )
+  .and_then(|decision| {
+    let mut body = run_mongo(&service, &profile, &arguments)?;
+    let masked = if let Some(masker) = decision.row_masker.as_deref() {
+      masker.mask_document(&mut body);
+      true
+    } else {
+      false
+    };
+    Ok((body, masked))
+  });
+  let masked = outcome.as_ref().map(|(_, m)| *m).unwrap_or(false);
+  audit::record_for_profile(
+    log_dir,
+    surface,
+    command,
+    &profile,
+    &arguments.subject,
+    &outcome,
+    started.elapsed(),
+    masked,
+  );
+  let (body, _) = outcome?;
   let mut output = json!({ "schema": OUTPUT_SCHEMA, "connection": profile.name });
   if let (Value::Object(output), Value::Object(body)) = (&mut output, body) {
     output.extend(body);
@@ -579,15 +638,46 @@ fn redis(
   rest: &[String],
   config_dir: Option<&Path>,
   log_dir: Option<&Path>,
+  surface: ExecutionSurface,
 ) -> Result<Value, CliError> {
   let arguments = redis::parse(rest)?;
   let service = open_service(config_dir)?;
   let profile = find_open(&service, &arguments.connection)?;
   let started = Instant::now();
-  let outcome = run_redis(&service, &profile, &arguments);
   let command = arguments.command();
-  audit::record(log_dir, command, &profile.name, &arguments.subject, &outcome, started.elapsed());
-  let body = outcome?;
+  let outcome = authorize_cli(
+    surface,
+    Some(&profile),
+    PolicyAction::NoSqlOperation {
+      operation: command.to_string(),
+      target: profile.name.clone(),
+      is_write: false,
+      detail: arguments.subject.clone(),
+      approval_token: None,
+    },
+  )
+  .and_then(|decision| {
+    let mut body = run_redis(&service, &profile, &arguments)?;
+    let masked = if let Some(masker) = decision.row_masker.as_deref() {
+      masker.mask_document(&mut body);
+      true
+    } else {
+      false
+    };
+    Ok((body, masked))
+  });
+  let masked = outcome.as_ref().map(|(_, m)| *m).unwrap_or(false);
+  audit::record_for_profile(
+    log_dir,
+    surface,
+    command,
+    &profile,
+    &arguments.subject,
+    &outcome,
+    started.elapsed(),
+    masked,
+  );
+  let (body, _) = outcome?;
   let mut output = json!({ "schema": OUTPUT_SCHEMA, "connection": profile.name });
   if let (Value::Object(output), Value::Object(body)) = (&mut output, body) {
     output.extend(body);
@@ -612,15 +702,46 @@ fn neo4j(
   rest: &[String],
   config_dir: Option<&Path>,
   log_dir: Option<&Path>,
+  surface: ExecutionSurface,
 ) -> Result<Value, CliError> {
   let arguments = neo4j::parse(rest)?;
   let service = open_service(config_dir)?;
   let profile = find_open(&service, &arguments.connection)?;
   let started = Instant::now();
-  let outcome = run_neo4j(&service, &profile, &arguments);
   let command = arguments.command();
-  audit::record(log_dir, command, &profile.name, &arguments.subject, &outcome, started.elapsed());
-  let body = outcome?;
+  let outcome = authorize_cli(
+    surface,
+    Some(&profile),
+    PolicyAction::NoSqlOperation {
+      operation: command.to_string(),
+      target: profile.name.clone(),
+      is_write: false,
+      detail: arguments.subject.clone(),
+      approval_token: None,
+    },
+  )
+  .and_then(|decision| {
+    let mut body = run_neo4j(&service, &profile, &arguments)?;
+    let masked = if let Some(masker) = decision.row_masker.as_deref() {
+      masker.mask_document(&mut body);
+      true
+    } else {
+      false
+    };
+    Ok((body, masked))
+  });
+  let masked = outcome.as_ref().map(|(_, m)| *m).unwrap_or(false);
+  audit::record_for_profile(
+    log_dir,
+    surface,
+    command,
+    &profile,
+    &arguments.subject,
+    &outcome,
+    started.elapsed(),
+    masked,
+  );
+  let (body, _) = outcome?;
   let mut output = json!({ "schema": OUTPUT_SCHEMA, "connection": profile.name });
   if let (Value::Object(output), Value::Object(body)) = (&mut output, body) {
     output.extend(body);
@@ -645,15 +766,46 @@ fn es(
   rest: &[String],
   config_dir: Option<&Path>,
   log_dir: Option<&Path>,
+  surface: ExecutionSurface,
 ) -> Result<Value, CliError> {
   let arguments = elasticsearch::parse(rest)?;
   let service = open_service(config_dir)?;
   let profile = find_open(&service, &arguments.connection)?;
   let started = Instant::now();
-  let outcome = run_es(&service, &profile, &arguments);
   let command = arguments.command();
-  audit::record(log_dir, command, &profile.name, &arguments.subject, &outcome, started.elapsed());
-  let body = outcome?;
+  let outcome = authorize_cli(
+    surface,
+    Some(&profile),
+    PolicyAction::NoSqlOperation {
+      operation: command.to_string(),
+      target: profile.name.clone(),
+      is_write: false,
+      detail: arguments.subject.clone(),
+      approval_token: None,
+    },
+  )
+  .and_then(|decision| {
+    let mut body = run_es(&service, &profile, &arguments)?;
+    let masked = if let Some(masker) = decision.row_masker.as_deref() {
+      masker.mask_document(&mut body);
+      true
+    } else {
+      false
+    };
+    Ok((body, masked))
+  });
+  let masked = outcome.as_ref().map(|(_, m)| *m).unwrap_or(false);
+  audit::record_for_profile(
+    log_dir,
+    surface,
+    command,
+    &profile,
+    &arguments.subject,
+    &outcome,
+    started.elapsed(),
+    masked,
+  );
+  let (body, _) = outcome?;
   let mut output = json!({ "schema": OUTPUT_SCHEMA, "connection": profile.name });
   if let (Value::Object(output), Value::Object(body)) = (&mut output, body) {
     output.extend(body);
@@ -750,7 +902,11 @@ mod tests {
     let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
     let mut out = Vec::new();
     let mut err = Vec::new();
-    let dirs = Dirs { config: Some(dir.0.clone()), log: Some(dir.0.join("logs")) };
+    let dirs = Dirs {
+      config: Some(dir.0.clone()),
+      log: Some(dir.0.join("logs")),
+      surface: ExecutionSurface::Cli,
+    };
     let code = run_with(&args, &dirs, &mut out, &mut err);
     (code, String::from_utf8_lossy(&out).into_owned(), String::from_utf8_lossy(&err).into_owned())
   }
@@ -1809,7 +1965,7 @@ mod tests {
       profile("hidden-1", "dev-closed", "development", "off"),
       profile("prod-1", "prod-secret-db", "production", "read"),
     ]);
-    let dirs = Dirs { config: Some(dir.0.clone()), log: None };
+    let dirs = Dirs { config: Some(dir.0.clone()), log: None, surface: ExecutionSurface::Cli };
     let args = vec!["connections".to_string()];
 
     // 交互终端 + 空列表：stdout 默认美化并高亮 JSON（去 ANSI 后可解析），stderr 打印静态引导提示
@@ -1835,7 +1991,8 @@ mod tests {
 
     // 交互终端 + 有开放连接：不打印空列表提示
     let open_dir = ConfigDir::with(&[profile("open-1", "dev-open", "development", "read")]);
-    let open_dirs = Dirs { config: Some(open_dir.0.clone()), log: None };
+    let open_dirs =
+      Dirs { config: Some(open_dir.0.clone()), log: None, surface: ExecutionSurface::Cli };
     let (mut out_open, mut err_open) = (Vec::new(), Vec::new());
     let code = run_with_tty(&args, &open_dirs, &mut out_open, &mut err_open, true);
     assert_eq!(code, 0);
@@ -1849,7 +2006,7 @@ mod tests {
   #[test]
   fn cli_output_flags_override_tty_and_pipe_defaults() {
     let dir = ConfigDir::with(&[profile("open-1", "dev-open", "development", "read")]);
-    let dirs = Dirs { config: Some(dir.0.clone()), log: None };
+    let dirs = Dirs { config: Some(dir.0.clone()), log: None, surface: ExecutionSurface::Cli };
 
     // 终端下 --compact --no-color 强制紧凑无色
     let args = vec!["connections".to_string(), "--compact".to_string(), "--no-color".to_string()];

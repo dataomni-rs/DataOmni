@@ -80,6 +80,33 @@ pub struct EngineRegistries {
   pub redis: crate::services::redis::RedisRegistry,
   pub neo4j: crate::services::neo4j::Neo4jRegistry,
   pub es: crate::services::elasticsearch::EsRegistry,
+  connection_meta: Mutex<HashMap<String, crate::services::policy_gate::PolicyConnection>>,
+}
+
+impl EngineRegistries {
+  /// 记录某连接池键对应的脱密连接元数据，供按池键调用的目录/NoSQL 命令执行策略门禁与审计。
+  pub fn register_connection_meta(
+    &self,
+    key: String,
+    meta: crate::services::policy_gate::PolicyConnection,
+  ) {
+    if let Ok(mut map) = self.connection_meta.lock() {
+      map.insert(key, meta);
+    }
+  }
+
+  pub fn connection_meta(
+    &self,
+    key: &str,
+  ) -> Option<crate::services::policy_gate::PolicyConnection> {
+    self.connection_meta.lock().ok().and_then(|map| map.get(key).cloned())
+  }
+
+  pub fn remove_connection_meta(&self, key: &str) {
+    if let Ok(mut map) = self.connection_meta.lock() {
+      map.remove(key);
+    }
+  }
 }
 
 /// 两个自建池子（SQL Server、Oracle）的空闲连接，带着放回来的时刻。

@@ -2,6 +2,7 @@ pub mod active_sessions;
 #[cfg(feature = "ai")]
 pub mod ai;
 pub mod app_identity;
+pub mod audit_sink;
 pub mod backup;
 pub mod clickhouse;
 pub mod completion_catalog;
@@ -28,6 +29,7 @@ pub mod opengauss_relay;
 pub mod oracle;
 pub mod path_guard;
 pub mod plugin_decode;
+pub mod policy_gate;
 pub mod pool_registry;
 pub mod query_error;
 pub mod query_executor;
@@ -51,6 +53,10 @@ pub use active_sessions::{
   SESSION_ACTION_UNSUPPORTED,
 };
 pub use app_identity::{app_identity, init_app_identity, AppIdentity, COMMUNITY_IDENTITY};
+pub use audit_sink::{
+  audit_sink, emit_audit_if_registered, register_audit_sink, statement_digest, AuditEvent,
+  AuditEventInput, AuditOutcome, AuditSink,
+};
 pub use completion_catalog::{completion_catalog_query, CompletionCatalogQuery};
 pub use connection_probe::{diagnose, ConnectionDiagnosis, DiagnosisStep};
 pub use connection_service::ConnectionService;
@@ -68,10 +74,14 @@ pub use explain::{
   SERVER_VERSION_QUERY,
 };
 pub use export_writer::{
-  export_query, ExportFormat, ExportOptions, ExportProgress, ExportSummary, ExportWriter,
-  EXPORT_CANCELLED_CODE,
+  export_in_with_masker, export_query, export_query_with_masker, ExportFormat, ExportOptions,
+  ExportProgress, ExportSummary, ExportWriter, EXPORT_CANCELLED_CODE,
 };
 pub use object_catalog::{object_catalog_queries, ObjectCatalogQueries};
+pub use policy_gate::{
+  authorize_if_registered, policy_gate, register_policy_gate, ExecutionSurface, PolicyAction,
+  PolicyConnection, PolicyDecision, PolicyDenial, PolicyGate, PolicyRequest, RowMasker,
+};
 pub use pool_registry::EngineRegistries;
 pub use query_error::QueryError;
 pub use query_executor::{

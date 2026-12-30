@@ -87,15 +87,26 @@ pub(super) fn query(
   rest: &[String],
   config_dir: Option<&Path>,
   log_dir: Option<&Path>,
+  surface: ExecutionSurface,
 ) -> Result<Value, CliError> {
   let arguments = parse_statement_arguments(rest, USAGE_QUERY, true, true)?;
   let service = open_service(config_dir)?;
   let profile = find_open(&service, &arguments.connection)?;
   let started = Instant::now();
-  let outcome = run_query(&service, &profile, &arguments, config_dir);
+  let outcome = run_query(&service, &profile, &arguments, config_dir, surface);
+  let masked = outcome.as_ref().map(|(_, m)| *m).unwrap_or(false);
   // 审计只记参数化之前的原始 SQL 长度与 SHA-256，参数值绝不进日志（CM3 安全红线）
-  audit::record(log_dir, "query", &profile.name, &arguments.sql, &outcome, started.elapsed());
-  let result = outcome?;
+  audit::record_for_profile(
+    log_dir,
+    surface,
+    "query",
+    &profile,
+    &arguments.sql,
+    &outcome,
+    started.elapsed(),
+    masked,
+  );
+  let (result, _) = outcome?;
   Ok(query_output(&profile, result, started.elapsed()))
 }
 
@@ -104,10 +115,22 @@ pub(super) fn run_query(
   profile: &ConnectionProfile,
   arguments: &QueryArguments,
   config_dir: Option<&Path>,
-) -> Result<QueryExecutionResult, CliError> {
-  // 先过语句门、再看类型与参数绑定，最后才读口令：被拒的语句不该换来一次钥匙串弹框
+  surface: ExecutionSurface,
+) -> Result<(QueryExecutionResult, bool), CliError> {
+  // 先过语句门与策略门、再看类型与参数绑定，最后才读口令：被拒的语句不该换来一次钥匙串弹框
   read_only_gate::check(&arguments.sql)
     .map_err(|refusal| CliError::refused(refusal.to_string()))?;
+  let decision = authorize_cli(
+    surface,
+    Some(profile),
+    PolicyAction::SqlQuery {
+      sql: arguments.sql.clone(),
+      autocommit: true,
+      requested_row_limit: Some(arguments.row_limit),
+      requested_timeout_ms: Some(arguments.timeout.as_millis() as u64),
+      approval_token: None,
+    },
+  )?;
   if !session::supports(&profile.db_type) {
     return Err(unsupported(&profile.db_type));
   }
@@ -117,28 +140,50 @@ pub(super) fn run_query(
     &arguments.params,
   )
   .map_err(|error| CliError::usage(error.to_string()))?;
+  let effective_limit = decision.clamp_row_limit(arguments.row_limit);
+  let effective_timeout =
+    Duration::from_millis(decision.clamp_timeout_ms(arguments.timeout.as_millis() as u64));
   let resolved = resolve_verified(service, profile)?;
   let run = session::run_read_only_with_params(
     &resolved,
     &rewritten.sql,
     &rewritten.params,
-    arguments.row_limit,
+    effective_limit,
     config_dir,
   );
-  block_on_within(arguments.timeout, "the statement", async { run.await.map_err(session_error) })
+  let mut result = block_on_within(effective_timeout, "the statement", async {
+    run.await.map_err(session_error)
+  })?;
+  let masked = if let Some(masker) = decision.row_masker.as_deref() {
+    mask_execution_result(masker, &mut result);
+    true
+  } else {
+    false
+  };
+  Ok((result, masked))
 }
 
 pub(super) fn explain(
   rest: &[String],
   config_dir: Option<&Path>,
   log_dir: Option<&Path>,
+  surface: ExecutionSurface,
 ) -> Result<Value, CliError> {
   let arguments = parse_statement_arguments(rest, USAGE_EXPLAIN, false, false)?;
   let service = open_service(config_dir)?;
   let profile = find_open(&service, &arguments.connection)?;
   let started = Instant::now();
-  let outcome = run_explain(&service, &profile, &arguments, config_dir);
-  audit::record(log_dir, "explain", &profile.name, &arguments.sql, &outcome, started.elapsed());
+  let outcome = run_explain(&service, &profile, &arguments, config_dir, surface);
+  audit::record_for_profile(
+    log_dir,
+    surface,
+    "explain",
+    &profile,
+    &arguments.sql,
+    &outcome,
+    started.elapsed(),
+    false,
+  );
   let plan = outcome?;
   Ok(json!({
     "schema": OUTPUT_SCHEMA,
@@ -153,16 +198,24 @@ pub(super) fn run_explain(
   profile: &ConnectionProfile,
   arguments: &QueryArguments,
   config_dir: Option<&Path>,
+  surface: ExecutionSurface,
 ) -> Result<crate::services::explain::QueryPlan, CliError> {
-  // 包进 EXPLAIN 之前先过语句门：门只放读语句，EXPLAIN 永远不带 ANALYZE
+  // 包进 EXPLAIN 之前先过语句门与策略门：门只放读语句，EXPLAIN 永远不带 ANALYZE
   read_only_gate::check(&arguments.sql)
     .map_err(|refusal| CliError::refused(refusal.to_string()))?;
+  let decision = authorize_cli(
+    surface,
+    Some(profile),
+    PolicyAction::SqlExplain { sql: arguments.sql.clone(), analyze: false, approval_token: None },
+  )?;
 
   if !session::supports(&profile.db_type) {
     return Err(unsupported(&profile.db_type));
   }
+  let effective_timeout =
+    Duration::from_millis(decision.clamp_timeout_ms(arguments.timeout.as_millis() as u64));
   let resolved = resolve_verified(service, profile)?;
-  block_on_within(arguments.timeout, "the plan", async {
+  block_on_within(effective_timeout, "the plan", async {
     let opened = session::open(&resolved, config_dir).await.map_err(session_error)?;
     let plan = opened.explain(&resolved.db_type, &arguments.sql).await;
     opened.close().await;
@@ -174,6 +227,7 @@ pub(super) fn test(
   rest: &[String],
   config_dir: Option<&Path>,
   log_dir: Option<&Path>,
+  surface: ExecutionSurface,
 ) -> Result<Value, CliError> {
   let [connection] = rest else {
     return Err(CliError::usage(USAGE_TEST));
@@ -181,8 +235,19 @@ pub(super) fn test(
   let service = open_service(config_dir)?;
   let profile = find_open(&service, connection)?;
   let started = Instant::now();
-  let outcome = run_test(&service, &profile, config_dir);
-  audit::record(log_dir, "test", &profile.name, "", &outcome, started.elapsed());
+  let outcome =
+    authorize_cli(surface, Some(&profile), PolicyAction::CatalogSelect { sql: "test".to_string() })
+      .and_then(|_| run_test(&service, &profile, config_dir));
+  audit::record_for_profile(
+    log_dir,
+    surface,
+    "test",
+    &profile,
+    "",
+    &outcome,
+    started.elapsed(),
+    false,
+  );
   outcome?;
   Ok(json!({
     "schema": OUTPUT_SCHEMA,
@@ -333,14 +398,25 @@ pub(super) fn export(
   rest: &[String],
   config_dir: Option<&Path>,
   log_dir: Option<&Path>,
+  surface: ExecutionSurface,
 ) -> Result<Value, CliError> {
   let arguments = parse_export_arguments(rest)?;
   let service = open_service(config_dir)?;
   let profile = find_open(&service, &arguments.connection)?;
   let started = Instant::now();
-  let outcome = run_export(&service, &profile, &arguments, config_dir);
-  audit::record(log_dir, "export", &profile.name, &arguments.sql, &outcome, started.elapsed());
-  let summary = outcome?;
+  let outcome = run_export(&service, &profile, &arguments, config_dir, surface);
+  let masked = outcome.as_ref().map(|(_, m)| *m).unwrap_or(false);
+  audit::record_for_profile(
+    log_dir,
+    surface,
+    "export",
+    &profile,
+    &arguments.sql,
+    &outcome,
+    started.elapsed(),
+    masked,
+  );
+  let (summary, _) = outcome?;
   let mut output = json!({
     "schema": OUTPUT_SCHEMA,
     "connection": profile.name,
@@ -361,38 +437,59 @@ pub(super) fn run_export(
   profile: &ConnectionProfile,
   arguments: &ExportArguments,
   config_dir: Option<&Path>,
-) -> Result<CliExportResult, CliError> {
+  surface: ExecutionSurface,
+) -> Result<(CliExportResult, bool), CliError> {
   read_only_gate::check(&arguments.sql)
     .map_err(|refusal| CliError::refused(refusal.to_string()))?;
+  let decision = authorize_cli(
+    surface,
+    Some(profile),
+    PolicyAction::DataExport {
+      query: arguments.sql.clone(),
+      format: arguments.format.as_str().to_string(),
+    },
+  )?;
   if !session::supports(&profile.db_type) {
     return Err(unsupported(&profile.db_type));
   }
+  let effective_timeout =
+    Duration::from_millis(decision.clamp_timeout_ms(arguments.timeout.as_millis() as u64));
+  let row_masker = decision.row_masker.clone();
+  let masked = row_masker.is_some();
   let resolved = resolve_verified(service, profile)?;
   match arguments.format {
     CliExportFormat::Csv | CliExportFormat::Json => {
-      let summary = block_on_within(arguments.timeout, "the export", async {
+      let summary = block_on_within(effective_timeout, "the export", async {
         let opened = session::open(&resolved, config_dir).await.map_err(session_error)?;
-        let summary =
-          opened.export(&arguments.sql, &arguments.out, arguments.options.clone()).await;
+        let summary = opened
+          .export_with_masker(&arguments.sql, &arguments.out, arguments.options.clone(), row_masker)
+          .await;
         opened.close().await;
         summary.map_err(session_error)
       })?;
-      Ok(CliExportResult {
-        path: summary.path,
-        rows_written: summary.rows_written,
-        bytes_written: summary.bytes_written,
-        truncated: false,
-      })
+      Ok((
+        CliExportResult {
+          path: summary.path,
+          rows_written: summary.rows_written,
+          bytes_written: summary.bytes_written,
+          truncated: false,
+        },
+        masked,
+      ))
     }
     CliExportFormat::Parquet => {
       use crate::services::local_analytics::{
         create_result_session, export_parquet_from_session, MAX_ANALYTICS_ROWS,
       };
-      let query_result = block_on_within(arguments.timeout, "the export", async {
-        session::run_read_only(&resolved, &arguments.sql, MAX_ANALYTICS_ROWS, config_dir)
+      let row_cap = decision.clamp_row_limit(MAX_ANALYTICS_ROWS);
+      let mut query_result = block_on_within(effective_timeout, "the export", async {
+        session::run_read_only(&resolved, &arguments.sql, row_cap, config_dir)
           .await
           .map_err(session_error)
       })?;
+      if let Some(masker) = row_masker.as_deref() {
+        mask_execution_result(masker, &mut query_result);
+      }
       let QueryExecutionResult::Rows { columns, column_metadata, rows, truncated, .. } =
         query_result
       else {
@@ -400,13 +497,11 @@ pub(super) fn run_export(
       };
       let (col_inputs, matrix) = result_to_analytics_inputs(&columns, &column_metadata, &rows);
       let analytics =
-        create_result_session(&col_inputs, &matrix, MAX_ANALYTICS_ROWS).map_err(|error| {
-          CliError {
-            exit: Exit::Database,
-            kind: "analytics",
-            message: error.to_string(),
-            diagnosis: None,
-          }
+        create_result_session(&col_inputs, &matrix, row_cap).map_err(|error| CliError {
+          exit: Exit::Database,
+          kind: "analytics",
+          message: error.to_string(),
+          diagnosis: None,
         })?;
       let parquet =
         export_parquet_from_session(&analytics, None, &arguments.out).map_err(|error| {
@@ -417,12 +512,15 @@ pub(super) fn run_export(
             diagnosis: None,
           }
         })?;
-      Ok(CliExportResult {
-        path: arguments.out.to_string_lossy().into_owned(),
-        rows_written: parquet.row_count,
-        bytes_written: parquet.bytes,
-        truncated: truncated || analytics.is_truncated(),
-      })
+      Ok((
+        CliExportResult {
+          path: arguments.out.to_string_lossy().into_owned(),
+          rows_written: parquet.row_count,
+          bytes_written: parquet.bytes,
+          truncated: truncated || analytics.is_truncated(),
+        },
+        masked,
+      ))
     }
   }
 }
@@ -507,6 +605,7 @@ pub(super) fn profile_command(
   rest: &[String],
   config_dir: Option<&Path>,
   log_dir: Option<&Path>,
+  surface: ExecutionSurface,
 ) -> Result<Value, CliError> {
   use crate::services::local_analytics::{
     create_result_session, open_local_file_session, profile_session,
@@ -553,9 +652,19 @@ pub(super) fn profile_command(
         timeout,
         params: std::collections::HashMap::new(),
       };
-      let outcome = run_query(&service, &conn_profile, &query_args, config_dir);
-      audit::record(log_dir, "profile", &conn_profile.name, &sql, &outcome, started.elapsed());
-      let result = outcome?;
+      let outcome = run_query(&service, &conn_profile, &query_args, config_dir, surface);
+      let masked = outcome.as_ref().map(|(_, m)| *m).unwrap_or(false);
+      audit::record_for_profile(
+        log_dir,
+        surface,
+        "profile",
+        &conn_profile,
+        &sql,
+        &outcome,
+        started.elapsed(),
+        masked,
+      );
+      let (result, _) = outcome?;
       let QueryExecutionResult::Rows { columns, column_metadata, rows, truncated, .. } = result
       else {
         return Err(CliError::usage("the statement returned no rows to profile"));
@@ -634,6 +743,7 @@ pub(super) fn backup(
   rest: &[String],
   config_dir: Option<&Path>,
   log_dir: Option<&Path>,
+  surface: ExecutionSurface,
 ) -> Result<Value, CliError> {
   let usage = USAGE_BACKUP;
   let mut positional = Vec::new();
@@ -661,8 +771,22 @@ pub(super) fn backup(
     return Err(CliError::usage("--database is for MongoDB: the database to back up"));
   }
   let started = Instant::now();
-  let outcome = run_backup(&service, &profile, &out, database.as_deref(), config_dir);
-  audit::record(log_dir, "backup", &profile.name, "", &outcome, started.elapsed());
+  let outcome = authorize_cli(
+    surface,
+    Some(&profile),
+    PolicyAction::DatabaseBackup { database: database.clone() },
+  )
+  .and_then(|_| run_backup(&service, &profile, &out, database.as_deref(), config_dir));
+  audit::record_for_profile(
+    log_dir,
+    surface,
+    "backup",
+    &profile,
+    database.as_deref().unwrap_or(""),
+    &outcome,
+    started.elapsed(),
+    false,
+  );
   let kind = outcome?;
   Ok(json!({
     "schema": OUTPUT_SCHEMA,

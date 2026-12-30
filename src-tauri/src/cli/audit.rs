@@ -5,6 +5,11 @@
 //! `dataomni.log` 归 `tauri-plugin-log` 轮转，两个进程一起写同一个文件说不清谁先谁后。
 
 use super::CliError;
+use crate::models::ConnectionProfile;
+use crate::services::audit_sink::{
+  emit_audit_if_registered, AuditEvent, AuditEventInput, AuditOutcome,
+};
+use crate::services::policy_gate::{ExecutionSurface, PolicyConnection};
 use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::path::Path;
@@ -56,6 +61,47 @@ pub(super) fn record<T>(
   );
   // 写不进日志不该让查询失败：留痕是给人事后看的，不是这次调用的一部分
   let _ = append(log_dir, &line);
+}
+
+/// 同步写入本地 `dataomni-cli.log` 并在已注册 [`AuditSink`] 时上报结构化事件（`ENT-17`）。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn record_for_profile<T>(
+  log_dir: Option<&Path>,
+  surface: ExecutionSurface,
+  command: &str,
+  profile: &ConnectionProfile,
+  sql: &str,
+  outcome: &Result<T, CliError>,
+  elapsed: Duration,
+  masked: bool,
+) {
+  record(log_dir, command, &profile.name, sql, outcome, elapsed);
+  emit_audit_if_registered(|| {
+    let (audit_outcome, error_code, error_message) = match outcome {
+      Ok(_) => (AuditOutcome::Ok, None, None),
+      Err(err) if err.exit == super::Exit::Refused => {
+        (AuditOutcome::Denied, Some(err.kind.to_string()), Some(err.message.clone()))
+      }
+      Err(err) => (AuditOutcome::Error, Some(err.kind.to_string()), Some(err.message.clone())),
+    };
+    let action = format!("cli_{command}");
+    AuditEvent::build(AuditEventInput {
+      surface,
+      action: &action,
+      connection: Some(PolicyConnection::from_profile(profile)),
+      subject: sql,
+      statement_count: 1,
+      outcome: audit_outcome,
+      error_code,
+      error_message,
+      row_count: None,
+      byte_count: None,
+      elapsed_ms: elapsed.as_millis() as u64,
+      approval_id: None,
+      policy_version: None,
+      masked,
+    })
+  });
 }
 
 fn append(log_dir: &Path, line: &str) -> std::io::Result<()> {

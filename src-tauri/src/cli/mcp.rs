@@ -578,7 +578,11 @@ mod tests {
   use super::*;
 
   fn dirs_of(dir: &ConfigDir) -> Dirs {
-    Dirs { config: Some(dir.0.clone()), log: Some(dir.0.join("logs")) }
+    Dirs {
+      config: Some(dir.0.clone()),
+      log: Some(dir.0.join("logs")),
+      surface: crate::services::policy_gate::ExecutionSurface::Mcp,
+    }
   }
 
   /// 整段会话：每行一条请求，回包按行拆开

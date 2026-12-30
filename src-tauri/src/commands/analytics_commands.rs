@@ -91,9 +91,71 @@ pub async fn analytics_export_parquet(
   output_path: String,
   registry: State<'_, LocalAnalyticsRegistry>,
 ) -> Result<ParquetExportSummary, QueryError> {
+  use crate::services::audit_sink::{
+    emit_audit_if_registered, AuditEvent, AuditEventInput, AuditOutcome,
+  };
+  use crate::services::policy_gate::{
+    authorize_if_registered, ExecutionSurface, PolicyAction, PolicyRequest,
+  };
+  let started = std::time::Instant::now();
   let target = PathBuf::from(output_path);
   crate::services::path_guard::refuse_reserved_path(&target).map_err(QueryError::message)?;
-  registry.export_parquet(&analytics_id, sql, target).await
+  let query_text = sql.clone().unwrap_or_default();
+  let decision = authorize_if_registered(|| PolicyRequest {
+    surface: ExecutionSurface::Gui,
+    connection: None,
+    action: PolicyAction::DataExport { query: query_text.clone(), format: "parquet".to_string() },
+  })
+  .map_err(|denial| {
+    let denial_code = denial.code.clone();
+    let denial_message = denial.message.clone();
+    let policy_version = denial.policy_version.clone();
+    emit_audit_if_registered(|| {
+      AuditEvent::build(AuditEventInput {
+        surface: ExecutionSurface::Gui,
+        action: "analytics_export_parquet",
+        connection: None,
+        subject: &query_text,
+        statement_count: 1,
+        outcome: AuditOutcome::Denied,
+        error_code: Some(denial_code),
+        error_message: Some(denial_message),
+        row_count: None,
+        byte_count: None,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+        approval_id: None,
+        policy_version,
+        masked: false,
+      })
+    });
+    denial.into_query_error()
+  })?;
+  let result = registry.export_parquet(&analytics_id, sql, target).await;
+  emit_audit_if_registered(|| {
+    let (outcome, error_code, error_message, row_count, byte_count) = match &result {
+      Ok(summary) => (AuditOutcome::Ok, None, None, Some(summary.row_count), Some(summary.bytes)),
+      Err(error) => {
+        (AuditOutcome::Error, error.code.clone(), Some(error.message.clone()), None, None)
+      }
+    };
+    AuditEvent::build(AuditEventInput {
+      surface: ExecutionSurface::Gui,
+      action: "analytics_export_parquet",
+      connection: None,
+      subject: &query_text,
+      statement_count: 1,
+      outcome,
+      error_code,
+      error_message,
+      row_count,
+      byte_count,
+      elapsed_ms: started.elapsed().as_millis() as u64,
+      approval_id: decision.approval_id.clone(),
+      policy_version: decision.policy_version.clone(),
+      masked: false,
+    })
+  });
+  result
 }
 
 /// 中止指定分析会话上正在进行的画像或二次查询
