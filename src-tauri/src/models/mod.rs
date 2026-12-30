@@ -566,6 +566,22 @@ impl ConnectionProfile {
     }
   }
 
+  /// 计算连接在 `EngineRegistries` 中的池键（不含口令）。
+  ///
+  /// 当外部动态凭据提供方返回稳定的 `pool_identity`（如 HashiCorp Vault 动态角色）时，
+  /// 用该稳定身份替代瞬时动态用户名参与池键拼装，避免凭据轮换前后池键变化或不同动态角色撞池；
+  /// 未提供时退化为 [`Self::connection_string_via`]，零额外拷贝与零行为变化。
+  pub fn pool_key_via(&self, tunnel_port: Option<u16>, pool_identity: Option<&str>) -> String {
+    match pool_identity.map(str::trim).filter(|identity| !identity.is_empty()) {
+      Some(identity) => {
+        let mut keyed = self.clone();
+        keyed.username = identity.to_string();
+        keyed.connection_string_via(tunnel_port)
+      }
+      None => self.connection_string_via(tunnel_port),
+    }
+  }
+
   /// 仅在后端内部用于 `sqlx_pool::open` 的真实连接串（含口令，经隧道时同样指向本机端口）
   pub fn sqlx_connect_url_via(&self, tunnel_port: Option<u16>) -> String {
     match tunnel_port {

@@ -1,5 +1,8 @@
 use crate::models::{ConnectionProfile, DatabaseType, TlsMode};
 use crate::services::app_identity::{app_identity, COMMUNITY_IDENTITY};
+use crate::services::credential_provider::{
+  credential_provider, normalize_pool_identity, pool_identity_for, CredentialProvider,
+};
 use hmac::{Hmac, Mac};
 use keyring::Entry;
 use serde::Deserialize;
@@ -818,14 +821,40 @@ impl ConnectionService {
   ///
   /// 端口是参数而不是这里自己去查：建隧道是异步的，而这个类型从上到下都是
   /// 同步的校验与钥匙串读取。让调用方先拿到端口，换来的是「连接串该指向哪」
-  /// 只有 `connection_string_via` 一处说了算。
+  /// 只有 `pool_key_via` / `connection_string_via` 一处说了算。
   pub fn resolve_connection_string(
     &self,
     id: &str,
     tunnel_port: Option<u16>,
   ) -> Result<String, String> {
+    let provider = credential_provider().map(std::sync::Arc::as_ref);
+    self.resolve_connection_string_with(id, tunnel_port, provider)
+  }
+
+  fn resolve_connection_string_with(
+    &self,
+    id: &str,
+    tunnel_port: Option<u16>,
+    provider: Option<&dyn CredentialProvider>,
+  ) -> Result<String, String> {
     let connection = self.connections.get(id).ok_or_else(|| CONNECTION_NOT_FOUND.to_string())?;
-    let resolved = self.resolve_for_connection(connection)?;
+    let pool_identity =
+      provider.and_then(|active| normalize_pool_identity(active.pool_identity(connection)));
+
+    // 若外部动态凭据提供方声明了稳定池键身份（且非需哈希口令的 ES API Key），
+    // 直接校验静态前提并拼出池键，避免每次查询查池键都触发远端续期/重签或因动态用户名轮换撞失池键
+    if let Some(identity) = pool_identity.as_deref() {
+      if !connection.es_api_key() {
+        validate_profile_prerequisites(connection)?;
+        validate_profile_basics(connection)?;
+        if connection.ssh_tunnel.is_some() && tunnel_port.is_none() {
+          return Err(SSH_TUNNEL_NOT_ESTABLISHED.to_string());
+        }
+        return Ok(connection.pool_key_via(tunnel_port, Some(identity)));
+      }
+    }
+
+    let resolved = self.resolve_for_connection_with(connection, provider)?;
 
     // 配了隧道却没有活着的隧道：这时按原地址拼串会拼出一个连得上但不是
     // 目标库的地址，或者一个查不到池子的键。两种都比直说难查
@@ -833,15 +862,16 @@ impl ConnectionService {
       return Err(SSH_TUNNEL_NOT_ESTABLISHED.to_string());
     }
 
-    Ok(resolved.connection_string_via(tunnel_port))
+    Ok(resolved.pool_key_via(tunnel_port, pool_identity.as_deref()))
   }
 
   /// 测试数据库连接 - 实际尝试连接并返回连接字符串
   pub fn test_connection(&self, config: &ConnectionProfile) -> Result<String, String> {
     let resolved_config = self.resolve_for_connection(config)?;
+    let pool_identity = pool_identity_for(config);
 
     // 拼 URL 放在校验之后：校验不过的配置不该被拼成串打进日志
-    let connection_string = resolved_config.connection_string_via(None);
+    let connection_string = resolved_config.pool_key_via(None, pool_identity.as_deref());
     log::debug!("准备测试连接: {}", redact_connection_string(&connection_string));
     Ok(connection_string)
   }
@@ -856,33 +886,47 @@ impl ConnectionService {
     &self,
     config: &ConnectionProfile,
   ) -> Result<ConnectionProfile, String> {
-    // 第一道，也是这个方法里唯一一件与配置内容无关的事：这个类型有没有驱动。
-    // 放在最前面，是因为后面每一步——读钥匙串、拼 URL、校验字段——对一个
-    // 连不上的类型来说都是白做，而且做了还会给出「配置验证通过」的假象
-    if !config.db_type.has_driver() {
-      return Err(unsupported_database_message(&config.db_type));
-    }
+    let provider = credential_provider().map(std::sync::Arc::as_ref);
+    self.resolve_for_connection_with(config, provider)
+  }
 
-    validate_tls_configuration(config)?;
-    // SRV 的服务端地址在 DNS 里、可能是一组成员，一条隧道只转发一个地址。
-    // 放在建隧道之前拒，不白建一条
-    if config.mongo_srv() && config.ssh_tunnel.is_some() {
-      return Err(MONGO_SRV_WITH_TUNNEL.to_string());
-    }
+  fn resolve_for_connection_with(
+    &self,
+    config: &ConnectionProfile,
+    provider: Option<&dyn CredentialProvider>,
+  ) -> Result<ConnectionProfile, String> {
+    validate_profile_prerequisites(config)?;
+    validate_profile_basics(config)?;
 
     let mut resolved_config = config.clone();
-    if resolved_config.password.is_empty() && resolved_config.credential_ref.is_some() {
-      resolved_config.password = self.credential_store.get_password(&resolved_config.id)?;
-    } else if resolved_config.password.is_empty()
-      && !resolved_config.save_password
-      // 还没存过的（新建表单里测）不可能有这次会话的口令：表单里空着就是没有
-      && self.connections.contains_key(&resolved_config.id)
-    {
-      resolved_config.password = self
-        .session_passwords
-        .get(&resolved_config.id)
-        .cloned()
-        .ok_or_else(|| SESSION_PASSWORD_REQUIRED.to_string())?;
+    let mut provided_externally = false;
+    if let Some(provider) = provider {
+      if let Some(credential) = provider.resolve(&resolved_config)? {
+        if let Some(username) = credential.username {
+          let trimmed = username.trim();
+          if !trimmed.is_empty() {
+            resolved_config.username = trimmed.to_string();
+          }
+        }
+        resolved_config.password = credential.password;
+        provided_externally = true;
+      }
+    }
+
+    if !provided_externally {
+      if resolved_config.password.is_empty() && resolved_config.credential_ref.is_some() {
+        resolved_config.password = self.credential_store.get_password(&resolved_config.id)?;
+      } else if resolved_config.password.is_empty()
+        && !resolved_config.save_password
+        // 还没存过的（新建表单里测）不可能有这次会话的口令：表单里空着就是没有
+        && self.connections.contains_key(&resolved_config.id)
+      {
+        resolved_config.password = self
+          .session_passwords
+          .get(&resolved_config.id)
+          .cloned()
+          .ok_or_else(|| SESSION_PASSWORD_REQUIRED.to_string())?;
+      }
     }
 
     // 隧道的那份口令同样从钥匙串取。取不到就直说：拿一个空口令去解密一把
@@ -893,40 +937,7 @@ impl ConnectionService {
       }
     }
 
-    // 基本验证。真正的差别只有一个：SQLite 与 DuckDB 的「库」是一个文件路径，
-    // 其余的要主机、端口、账号和库名
-    let database_is_blank = config.database.as_deref().unwrap_or("").is_empty();
-    if matches!(config.db_type, DatabaseType::SQLite | DatabaseType::DuckDB) {
-      if database_is_blank {
-        return Err(SQLITE_PATH_REQUIRED.to_string());
-      }
-    } else {
-      if config.host.is_empty() {
-        return Err(HOST_REQUIRED.to_string());
-      }
-      // MongoDB 可以不开认证，而「库」那一格是认证库，空着就是 `admin`；
-      // Redis 大多只有口令（或干脆没有），用户名是 6.0 的 ACL 才有的，库号空着就是 0；
-      // Neo4j 可以关着认证，库空着就是这个用户的主库；Elasticsearch 同样可以关着认证；
-      // ClickHouse 用户名空着是 `default` 用户，库空着是这个用户的默认库
-      let optional_login = matches!(
-        config.db_type,
-        DatabaseType::MongoDB
-          | DatabaseType::Redis
-          | DatabaseType::Neo4j
-          | DatabaseType::Elasticsearch
-          | DatabaseType::ClickHouse
-      );
-      if config.username.is_empty() && !optional_login {
-        return Err(USERNAME_REQUIRED.to_string());
-      }
-      if config.port == 0 {
-        return Err(PORT_INVALID.to_string());
-      }
-      if database_is_blank && !optional_login {
-        return Err(DATABASE_REQUIRED.to_string());
-      }
-    }
-
+    validate_profile_username(&resolved_config)?;
     Ok(resolved_config)
   }
 
@@ -1139,6 +1150,70 @@ fn validate_tls_configuration(config: &ConnectionProfile) -> Result<(), String> 
     return Err(ORACLE_TLS_UNSUPPORTED.to_string());
   }
 
+  Ok(())
+}
+
+fn validate_profile_prerequisites(config: &ConnectionProfile) -> Result<(), String> {
+  // 第一道，也是这个方法里唯一一件与配置内容无关的事：这个类型有没有驱动。
+  // 放在最前面，是因为后面每一步——读钥匙串、调用外部凭据提供方、拼 URL、校验字段——
+  // 对一个连不上的类型来说都是白做，而且做了还会给出「配置验证通过」的假象
+  if !config.db_type.has_driver() {
+    return Err(unsupported_database_message(&config.db_type));
+  }
+
+  validate_tls_configuration(config)?;
+  // SRV 的服务端地址在 DNS 里、可能是一组成员，一条隧道只转发一个地址。
+  // 放在建隧道与远端鉴权之前拒，不白建一条
+  if config.mongo_srv() && config.ssh_tunnel.is_some() {
+    return Err(MONGO_SRV_WITH_TUNNEL.to_string());
+  }
+  Ok(())
+}
+
+fn is_optional_login_db(db_type: &DatabaseType) -> bool {
+  // MongoDB 可以不开认证，而「库」那一格是认证库，空着就是 `admin`；
+  // Redis 大多只有口令（或干脆没有），用户名是 6.0 的 ACL 才有的，库号空着就是 0；
+  // Neo4j 可以关着认证，库空着就是这个用户的主库；Elasticsearch 同样可以关着认证；
+  // ClickHouse 用户名空着是 `default` 用户，库空着是这个用户的默认库
+  matches!(
+    db_type,
+    DatabaseType::MongoDB
+      | DatabaseType::Redis
+      | DatabaseType::Neo4j
+      | DatabaseType::Elasticsearch
+      | DatabaseType::ClickHouse
+  )
+}
+
+fn validate_profile_basics(config: &ConnectionProfile) -> Result<(), String> {
+  // 基本验证。真正的差别只有一个：SQLite 与 DuckDB 的「库」是一个文件路径，
+  // 其余的要主机、端口和库名（用户名延后到凭据解析后校验，允许 Vault 等动态签发用户名）
+  let database_is_blank = config.database.as_deref().unwrap_or("").is_empty();
+  if matches!(config.db_type, DatabaseType::SQLite | DatabaseType::DuckDB) {
+    if database_is_blank {
+      return Err(SQLITE_PATH_REQUIRED.to_string());
+    }
+  } else {
+    if config.host.is_empty() {
+      return Err(HOST_REQUIRED.to_string());
+    }
+    if config.port == 0 {
+      return Err(PORT_INVALID.to_string());
+    }
+    if database_is_blank && !is_optional_login_db(&config.db_type) {
+      return Err(DATABASE_REQUIRED.to_string());
+    }
+  }
+  Ok(())
+}
+
+fn validate_profile_username(config: &ConnectionProfile) -> Result<(), String> {
+  if !matches!(config.db_type, DatabaseType::SQLite | DatabaseType::DuckDB)
+    && config.username.is_empty()
+    && !is_optional_login_db(&config.db_type)
+  {
+    return Err(USERNAME_REQUIRED.to_string());
+  }
   Ok(())
 }
 
@@ -2412,5 +2487,199 @@ mod tests {
     assert_eq!(saved["name"], "renamed.sqlite");
     assert_eq!(saved["folder"], "team-a");
     assert!(saved.get("password").is_none());
+  }
+
+  #[test]
+  fn credential_provider_returning_none_preserves_keychain_and_session_password_flow() {
+    struct PassthroughProvider {
+      calls: std::sync::atomic::AtomicUsize,
+    }
+    impl CredentialProvider for PassthroughProvider {
+      fn resolve(
+        &self,
+        _profile: &ConnectionProfile,
+      ) -> Result<Option<crate::services::ResolvedCredential>, String> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(None)
+      }
+    }
+
+    let path = temporary_config_path();
+    let mut service = service_at(&path);
+    let id = service.create_connection(profile("pw-1", "keychain-secret")).unwrap();
+    let stored = service.get_connection(&id).unwrap().clone();
+    let provider = PassthroughProvider { calls: std::sync::atomic::AtomicUsize::new(0) };
+
+    let resolved = service.resolve_for_connection_with(&stored, Some(&provider)).unwrap();
+    assert_eq!(resolved.username, "postgres");
+    assert_eq!(resolved.password, "keychain-secret");
+    assert_eq!(provider.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    let key = service.resolve_connection_string_with(&id, None, Some(&provider)).unwrap();
+    assert_eq!(key, service.resolve_connection_string(&id, None).unwrap());
+  }
+
+  #[test]
+  fn credential_provider_injects_iam_token_skips_session_prompt_and_keeps_ssh_secret() {
+    struct AwsIamProvider;
+    impl CredentialProvider for AwsIamProvider {
+      fn resolve(
+        &self,
+        profile: &ConnectionProfile,
+      ) -> Result<Option<crate::services::ResolvedCredential>, String> {
+        if profile.options.get("authProvider").map(String::as_str) != Some("aws-rds-iam") {
+          return Ok(None);
+        }
+        Ok(Some(crate::services::ResolvedCredential {
+          username: None,
+          password: "aws-sigv4-ephemeral-token".to_string(),
+          expires_at_unix_secs: Some(1_900_000_900),
+        }))
+      }
+      fn pool_identity(&self, profile: &ConnectionProfile) -> Option<String> {
+        (profile.options.get("authProvider").map(String::as_str) == Some("aws-rds-iam"))
+          .then(|| format!("aws-rds-iam:{}", profile.username))
+      }
+    }
+
+    let path = temporary_config_path();
+    let mut service = service_at(&path);
+    let mut iam = profile("aws-1", "");
+    iam.save_password = false;
+    iam.username = "iam_analyst".to_string();
+    iam.options.insert("authProvider".to_string(), "aws-rds-iam".to_string());
+    iam.ssh_tunnel = Some(crate::models::SshTunnelConfig {
+      host: "bastion.internal".to_string(),
+      port: 22,
+      username: "ec2-user".to_string(),
+      auth: crate::models::SshAuthMethod::Password,
+      private_key_path: String::new(),
+      secret: "bastion-secret".to_string(),
+      secret_ref: None,
+      remote_host: None,
+      remote_port: None,
+    });
+    let id = service.create_connection(iam).unwrap();
+    // 模拟进程重启后 session_passwords 为空
+    service.session_passwords.clear();
+    let stored = service.get_connection(&id).unwrap().clone();
+
+    let resolved = service.resolve_for_connection_with(&stored, Some(&AwsIamProvider)).unwrap();
+    assert_eq!(resolved.username, "iam_analyst");
+    assert_eq!(resolved.password, "aws-sigv4-ephemeral-token");
+    assert_eq!(
+      resolved.ssh_tunnel.as_ref().map(|tunnel| tunnel.secret.as_str()),
+      Some("bastion-secret"),
+      "SSH bastion secret must still be loaded from keychain"
+    );
+    // 配置文件和内存 profile 绝不落盘动态令牌
+    let on_disk = fs::read_to_string(&path).unwrap();
+    assert!(!on_disk.contains("aws-sigv4-ephemeral-token"));
+    assert!(service.get_connection(&id).unwrap().password.is_empty());
+
+    // 隧道未就绪仍被精确拦截；传入转发端口后稳定池键一致
+    assert_eq!(
+      service.resolve_connection_string_with(&id, None, Some(&AwsIamProvider)),
+      Err(SSH_TUNNEL_NOT_ESTABLISHED.to_string())
+    );
+    let key =
+      service.resolve_connection_string_with(&id, Some(49100), Some(&AwsIamProvider)).unwrap();
+    assert_eq!(
+      key,
+      resolved.pool_key_via(Some(49100), AwsIamProvider.pool_identity(&stored).as_deref())
+    );
+  }
+
+  #[test]
+  fn credential_provider_handles_dynamic_username_fail_fast_and_skips_invalid_profiles() {
+    struct MockVaultProvider {
+      calls: std::sync::atomic::AtomicUsize,
+      fail_mode: bool,
+      omit_username: bool,
+    }
+    impl CredentialProvider for MockVaultProvider {
+      fn resolve(
+        &self,
+        profile: &ConnectionProfile,
+      ) -> Result<Option<crate::services::ResolvedCredential>, String> {
+        if profile.options.get("authProvider").map(String::as_str) != Some("vault") {
+          return Ok(None);
+        }
+        let seq = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        if self.fail_mode {
+          return Err("DATAOMNI_CLOUD_AUTH_FAILED: vault token expired".to_string());
+        }
+        Ok(Some(crate::services::ResolvedCredential {
+          username: (!self.omit_username).then(|| format!("v-token-ro-{seq}")),
+          password: format!("vault-pass-{seq}"),
+          expires_at_unix_secs: Some(1_900_000_300),
+        }))
+      }
+      fn pool_identity(&self, profile: &ConnectionProfile) -> Option<String> {
+        (profile.options.get("authProvider").map(String::as_str) == Some("vault")).then(|| {
+          format!("vault:{}", profile.options.get("vaultRole").map_or("default", String::as_str))
+        })
+      }
+    }
+
+    let path = temporary_config_path();
+    let mut service = service_at(&path);
+
+    let mut vault = profile("vault-1", "");
+    vault.username.clear();
+    vault.options.insert("authProvider".to_string(), "vault".to_string());
+    vault.options.insert("vaultRole".to_string(), "readonly".to_string());
+    let id = service.create_connection(vault).unwrap();
+    let stored = service.get_connection(&id).unwrap().clone();
+
+    // 1) 动态用户名填补空白配置用户名，轮换前后池键稳定且 resolve_connection_string 零调用
+    let provider = MockVaultProvider {
+      calls: std::sync::atomic::AtomicUsize::new(0),
+      fail_mode: false,
+      omit_username: false,
+    };
+    let r1 = service.resolve_for_connection_with(&stored, Some(&provider)).unwrap();
+    let r2 = service.resolve_for_connection_with(&stored, Some(&provider)).unwrap();
+    assert_eq!(r1.username, "v-token-ro-1");
+    assert_eq!(r2.username, "v-token-ro-2");
+    assert_eq!(provider.calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    let key = service.resolve_connection_string_with(&id, None, Some(&provider)).unwrap();
+    assert_eq!(key, r1.pool_key_via(None, provider.pool_identity(&stored).as_deref()));
+    assert_eq!(key, r2.pool_key_via(None, provider.pool_identity(&stored).as_deref()));
+    assert_eq!(provider.calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+    // 2) 提供方返回失败时必须 fail-fast，绝不回退空口令或钥匙串
+    let failing = MockVaultProvider {
+      calls: std::sync::atomic::AtomicUsize::new(0),
+      fail_mode: true,
+      omit_username: false,
+    };
+    let err = service.resolve_for_connection_with(&stored, Some(&failing)).unwrap_err();
+    assert!(err.contains("vault token expired"), "{err}");
+
+    // 3) 提供方未给出动态用户名且配置用户名也为空时仍报 USERNAME_REQUIRED
+    let no_user = MockVaultProvider {
+      calls: std::sync::atomic::AtomicUsize::new(0),
+      fail_mode: false,
+      omit_username: true,
+    };
+    assert_eq!(
+      service.resolve_for_connection_with(&stored, Some(&no_user)).unwrap_err(),
+      USERNAME_REQUIRED
+    );
+
+    // 4) 主机为空的非法草稿必须在调用提供方之前被拦截（零远端调用）
+    let mut bad_draft = stored.clone();
+    bad_draft.host.clear();
+    let counter = MockVaultProvider {
+      calls: std::sync::atomic::AtomicUsize::new(0),
+      fail_mode: false,
+      omit_username: false,
+    };
+    assert_eq!(
+      service.resolve_for_connection_with(&bad_draft, Some(&counter)).unwrap_err(),
+      HOST_REQUIRED
+    );
+    assert_eq!(counter.calls.load(std::sync::atomic::Ordering::SeqCst), 0);
   }
 }
