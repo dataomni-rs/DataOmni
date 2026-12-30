@@ -8,6 +8,7 @@ pub mod completion_catalog;
 pub mod connection_probe;
 pub mod connection_semantics;
 pub mod connection_service;
+pub mod credential_provider;
 pub mod csv_import;
 pub mod dameng;
 pub mod duckdb;
@@ -53,6 +54,10 @@ pub use app_identity::{app_identity, init_app_identity, AppIdentity, COMMUNITY_I
 pub use completion_catalog::{completion_catalog_query, CompletionCatalogQuery};
 pub use connection_probe::{diagnose, ConnectionDiagnosis, DiagnosisStep};
 pub use connection_service::ConnectionService;
+pub use credential_provider::{
+  credential_provider, pool_identity_for, register_credential_provider, CredentialProvider,
+  ResolvedCredential,
+};
 pub use csv_import::{
   import_csv, preview_csv, CsvOptions, CsvPreview, ErrorPolicy, ImportProgress, ImportRequest,
   ImportSummary, TransactionStrategy, PREVIEW_ROWS,

@@ -229,10 +229,13 @@ pub async fn test_connection(
   log::info!("测试连接: {}", config.name);
 
   // 校验与读钥匙串移入 spawn_blocking，不阻塞 Tokio 工作线程（B5）
-  let resolved = with_service_blocking(&service_state, &app_handle, move |service| {
-    service.resolve_for_connection(&config)
-  })
-  .await?;
+  let (resolved, pool_identity) =
+    with_service_blocking(&service_state, &app_handle, move |service| {
+      let pool_identity = crate::services::credential_provider::pool_identity_for(&config);
+      let resolved = service.resolve_for_connection(&config)?;
+      Ok((resolved, pool_identity))
+    })
+    .await?;
 
   // 未保存草稿（表单「测试连接」）不向 TunnelRegistry 或任何持久 PoolRegistry 写入状态，
   // 测完即拆临时隧道与临时连接，避免孤儿隧道与池泄漏（B4）。
@@ -265,8 +268,8 @@ pub async fn test_connection(
   };
 
   // 连接串必须和执行查询那条路算出来的**逐字节相同**（有隧道时指向本地转发
-  // 端口）——两边都走 `connection_string_via`，就没有第二份实现可以走偏
-  let connection_string = resolved.connection_string_via(local_port);
+  // 端口、有外部动态凭据稳定身份时复用同一 `pool_identity`）——两边都走 `pool_key_via`
+  let connection_string = resolved.pool_key_via(local_port, pool_identity.as_deref());
 
   let outcome: Result<(), String> = async {
     if resolved.db_type == DatabaseType::SqlServer {
