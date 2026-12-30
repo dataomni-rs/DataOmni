@@ -32,7 +32,7 @@
 | v1.4.0 集成库缺口收口 | 达梦改结构与 ODBC 执行计划、Redis mTLS、OpenSearch 只读兼容、MongoDB `--jsonArray`/聚合导出/`collMod`、ES 多节点容错、兼容库冒烟稳态、Doris/StarRocks 预设、ClickHouse 非事务 CSV 追加与 Oracle TCPS/Wallet（[`rfcs/engine-gap-closure-1.4.md`](rfcs/engine-gap-closure-1.4.md)） | [x] `EG0-E1`、`EG0-E2`、`EG1–EG8` 全部收口并通过全量闸门与真库实测 |
 | v1.4.x 网格交互与一键复制 | 结果工具栏跨页一键复制（TSV/CSV/JSON/Markdown/SQL）+ 导出弹窗「复制到剪贴板」+ 查询结果/表数据列宽自由拖拽与双击展开 | [x] `CP0–CP4` 与列宽拖拽修复全部落地并通过 WKWebView/Playwright 实机核验及全量前端闸门（226 文件 2,555 测试全绿） |
 | v1.4.1–v1.4.2 正式发版与国内加速分发 | 网格交互/列宽修复与依赖安全升级、Cloudflare R2 国内加速镜像（`dl.dataomni.dev`）、官网 AI 自动化工作流改版与 `support@dataomni.dev` | [x] `v1.4.1`（2026-12-26）与 `v1.4.2`（2026-12-28）正式发布；R2 镜像、应用内更新 `latest.json`、`dataomni-rs/homebrew-tap` 自动同步、双语 README 与 `dataomni.dev` 全量上线 |
-| v2.0 商业企业版筹备 | 面向企业的收费版（国产信创深度包 + 云数据库企业认证包 + 私有部署团队治理控制面），私有 crate 隔离不破坏 MIT 开源主仓（[`rfcs/team-enterprise-edition.md`](rfcs/team-enterprise-edition.md)） | [ ] 架构草案已定稿（`ENT0–ENT4`），位于 `v1.4.0` 收口之后启动 |
+| v2.0 商业企业版筹备 | 面向企业的收费版（国产信创深度包 + 云数据库企业认证包 + 私有部署团队治理控制面），私有 crate 隔离不破坏 MIT 开源主仓（[`rfcs/team-enterprise-edition.md`](rfcs/team-enterprise-edition.md)） | [-] `ENT0` 与 `ENT1` 开源最小接缝（`deny.toml`、`AppIdentity`、`CredentialProvider`、`PolicyGate`/`RowMasker`/`AuditSink`）已并入 `main`（PR `#110`/`#111`/`#112`）；商业能力在独立私有仓推进 |
 | 持续运维与条件项 | `V1` 跨平台实机验收、`V2` Nightly 稳态、`U3` 外部渠道与目录、`M2` 国产库、`M3` MAS 沙盒变体（`rfcs/roadmap-1.3.md` 长期跟踪项） | [-] `P4` 已清零；`M2` 已并入 `DC5–DC6` 跟踪，其余按外部触发条件推进 |
 
 ---
@@ -337,7 +337,9 @@
 - [x] ENT0 商业化前置核验：开源依赖许可证 `cargo-deny` 审计、双仓库私有 crate + Cargo feature 注入原型验证、明确首批商业化标杆场景（云库 IAM 包 vs 国产信创深度包）
   - 许可证白名单（`ENT-01` / `18e0280`）：新增 `src-tauri/deny.toml` 锁定允许列表并经 `cargo deny --offline --manifest-path src-tauri/Cargo.toml check --show-stats licenses` 验证（`--all-features` 846 活跃 / 887 解析 crate + 前端 267 包，0 GPL/AGPL/SSPL，仅 5 组 `MPL-2.0`），移除 `MPL-2.0` 反向验证以退出码 `4` 拒绝；首批锚点定为「国产信创深度包」并在独立私有仓 `dataomni-enterprise` 推进。
   - 双仓构建解耦与进程级身份隔离（`ENT-02` `4b87cb4`、`ENT-03` `4d657a3`）：`lib.rs` 拆出 `configure_builder` / `run_with_context`、`build.rs` 加 `CARGO_PRIMARY_PACKAGE` 守卫、新增 `services/app_identity.rs` 收口 5 处硬编码并在离线模式下不加载 `tauri-plugin-updater` 且零发包短路更新检查；已在独立私有仓 `dataomni-enterprise`（`feat/mvp-foundation`）实测默认与 `--features odbc` 链接编译、离线零出网静态/运行态检查全绿，链接期 0 条 `duplicate symbol '__EMBED_INFO_PLIST'` 告警，开源侧全量前端（226 文件 2,557 测试）与三特性 Rust `clippy`/`test`（默认 553 / 无默认特性 535 + 隔离进程测试）全绿。
-- [ ] ENT1 开源核心最小扩展缝（仅在私有 crate 消费时落位）：窄接口 `CredentialProvider`、`PolicyGate`、`AuditSink`（开源默认零开销空实现，零行为变更）
+- [x] ENT1 开源核心最小扩展缝（仅在私有 crate 消费时落位）：窄接口 `CredentialProvider`、`PolicyGate`、`AuditSink`（开源默认零开销空实现，零行为变更）（PR `#111` / `02b3be8` 与 PR `#112` / `5d180cf`）
+  - 动态凭据接缝（PR `#111` / `de20a46` + `02b3be8`）：新增进程级 `services/credential_provider.rs`（`CredentialProvider` trait + `OnceLock` 全局注册表），在 `ConnectionProfile::pool_key_via` 与 `ConnectionService` 中接入 `pool_identity` 与 `resolve`；未注册时零开销直通静态口令，附 `tests/credential_provider_isolation.rs` 隔离进程测试。
+  - 策略门禁与审计接缝（PR `#112` / `6a743ac` + `5d180cf`）：新增进程级 `services/policy_gate.rs`（`PolicyGate` / `RowMasker`）与 `services/audit_sink.rs`（`AuditSink`），统一覆盖 GUI 命令（SQL/批量写/EXPLAIN/导入导出/备份/会话终止/AI/MongoDB/Redis/Neo4j/Elasticsearch）与无头 CLI/MCP；未注册时零分配零行为变更，附 `tests/governance_seam_isolation.rs` 隔离进程测试与 5/5 CI 全绿。
 - [ ] ENT2 云数据库企业认证包（AWS RDS IAM / Azure Entra / GCP / 阿里云 RAM / Vault）+ 国产信创深度驱动包（OceanBase Oracle 模式 / GBase / 麒麟统信 arm64 离线签名包）与离线 Ed25519 企业 License
 - [ ] ENT3 轻量私有部署团队控制面（`dataomni-server`）：SSO（OIDC / SAML / LDAP / 企微钉钉飞书）、集中连接目录与 RBAC、共享模板/业务语义词典、集中不可篡改审计日志
 - [ ] ENT4 企业安全治理闭环：生产库变更审批流、查询与导出敏感列动态脱敏、AI / MCP 客户端强制策略下发与 SIEM 对接
