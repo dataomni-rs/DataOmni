@@ -43,7 +43,7 @@ done
 repo="dataomni-rs/DataOmni"
 tag="v$version"
 id="DataOmni.DataOmni"
-manifest_version="1.10.0"
+manifest_version="1.28.0"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 out="$root/packaging/winget/manifests/d/DataOmni/DataOmni/$version"
 
@@ -208,6 +208,7 @@ PackageLocale: en-US
 Publisher: DataOmni
 PublisherUrl: https://dataomni.dev
 PublisherSupportUrl: https://github.com/$repo/issues
+PrivacyUrl: https://dataomni.dev/privacy/
 PackageName: DataOmni
 PackageUrl: https://dataomni.dev
 License: MIT
