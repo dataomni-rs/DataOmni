@@ -98,6 +98,7 @@
   - [ ] M3-4 容器化 SSH `known_hosts`（`<app_config_dir>/known_hosts`）与受控一键指纹校验写入 + 导入已有 `known_hosts`
   - [ ] M3-5 沙盒边界收敛（MAS 去 `/usr/bin/security` 回退、设置页与表单隐藏沙盒不可用的外部 CLI/MCP 入口并清晰说明、`diagnostics` 附渠道）
   - [ ] M3-6 内置一键示例 SQLite 数据库（社区版 + MAS 共享，满足 App Review 2.1 无外部服务器完整体验）
+  - [ ] M3-7 外部上架证书与描述文件申请（人工，仅 `.pkg` 提审 App Store Connect 必需，不阻塞 `M3-1`–`M3-6` 开发与本机真沙盒实测）：在 Apple Developer（Team `PGX36YNATP`）生成 CSR → 注册 macOS Explicit App ID `com.dataomni.app` → 申请并导入 `Apple Distribution` 与 `Mac Installer Distribution`（旧名 `3rd Party Mac Developer Installer`，勿选 `Developer ID Installer`）两张证书 → 生成下载 `Mac App Store Connect` 描述文件（`.provisionprofile`）→ 在 App Store Connect 创建 `com.dataomni.app` macOS 应用条目
 
 ---
 
