@@ -237,3 +237,48 @@ pub fn run_with_context(builder: tauri::Builder<tauri::Wry>, context: tauri::Con
 pub fn run(context: tauri::Context<tauri::Wry>) {
   run_with_context(configure_builder(), context);
 }
+
+#[cfg(test)]
+mod build_script_tests {
+  #[cfg(not(feature = "library-only"))]
+  #[test]
+  fn tauri_build_script_ran_and_generated_acl_artifacts() {
+    let target_triple = option_env!("TAURI_ENV_TARGET_TRIPLE");
+    assert!(
+      target_triple.is_some_and(|triple| !triple.is_empty()),
+      "TAURI_ENV_TARGET_TRIPLE 未注入，说明 src-tauri/build.rs 跳过了 tauri_build"
+    );
+
+    let out_dir = std::path::Path::new(env!("OUT_DIR"));
+    let acl_manifests = out_dir.join("acl-manifests.json");
+    let capabilities = out_dir.join("capabilities.json");
+    assert!(
+      acl_manifests.is_file(),
+      "缺少 {}，说明 tauri_build 未生成 ACL 清单",
+      acl_manifests.display()
+    );
+    assert!(
+      capabilities.is_file(),
+      "缺少 {}，说明 tauri_build 未生成 capabilities",
+      capabilities.display()
+    );
+
+    let capabilities_json: serde_json::Value = serde_json::from_str(
+      &std::fs::read_to_string(&capabilities).expect("读取 capabilities.json"),
+    )
+    .expect("解析 capabilities.json");
+    assert!(
+      capabilities_json.get("default").is_some(),
+      "capabilities.json 缺少 default 权限集：{capabilities_json}"
+    );
+  }
+
+  #[cfg(feature = "library-only")]
+  #[test]
+  fn library_only_feature_skips_tauri_build_script() {
+    assert!(
+      option_env!("TAURI_ENV_TARGET_TRIPLE").is_none(),
+      "开启 library-only 特征时 build.rs 应跳过 tauri_build"
+    );
+  }
+}

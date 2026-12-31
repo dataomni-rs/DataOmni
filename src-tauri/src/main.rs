@@ -1,6 +1,11 @@
 // Prevents additional console window on Windows in release, DO NOT REMOVE!!
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(feature = "library-only")]
+compile_error!(
+  "`library-only` feature skips `src-tauri/build.rs` and is only for embedding `dataomni_lib` as a library dependency; do not build the `dataomni` binary with `--features library-only`."
+);
+
 fn main() {
   // 单线程启动阶段初始化达梦 DM_SVC_PATH（必须在起 Tokio / Tauri / 日志线程之前调用，避免 POSIX environ 数据竞争）
   dataomni_lib::services::dameng::init_dm_svc_env();

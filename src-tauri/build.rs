@@ -1,8 +1,7 @@
 fn main() {
-  // 仅当本 crate 作为主包构建时注入开源发行版 Linux RPATH 与 Tauri 上下文资源；
-  // 当外部壳工程（如 dataomni-enterprise）以 library 依赖引入 `dataomni_lib` 时跳过，
-  // 避免 macOS 链接期出现 `duplicate symbol '__EMBED_INFO_PLIST'` 或双份资源嵌入。
-  if std::env::var_os("CARGO_PRIMARY_PACKAGE").is_none() {
+  // 仅当外部壳工程以 library 依赖显式开启 `library-only` 特征时跳过主包资源注入；
+  // 不可使用 `CARGO_PRIMARY_PACKAGE`（Cargo 只向 rustc 注入该变量，从不向 build.rs 注入）。
+  if std::env::var_os("CARGO_FEATURE_LIBRARY_ONLY").is_some() {
     return;
   }
 
@@ -17,5 +16,16 @@ fn main() {
       "cargo:rustc-link-arg-bins=-Wl,--disable-new-dtags,-rpath,$ORIGIN/../lib/DataOmni/instantclient"
     );
   }
-  tauri_build::build()
+
+  // Windows MSVC 启用纯静态 CRT（`.cargo/config.toml` 的 `+crt-static`）时，关闭
+  // `tauri-build` 内置的 `static_vcruntime` 混联钩子（其会注入 `/NODEFAULTLIB:libucrt.lib
+  // /DEFAULTLIB:ucrt.lib`，与纯静态 `/MT` 冲突）；未启用 `+crt-static` 时保持默认开启。
+  let crt_static = std::env::var("CARGO_CFG_TARGET_FEATURE")
+    .map(|features| features.split(',').any(|feature| feature == "crt-static"))
+    .unwrap_or(false);
+  let attributes = tauri_build::Attributes::new()
+    .windows_attributes(tauri_build::WindowsAttributes::new().static_vc_runtime(!crt_static));
+  if let Err(err) = tauri_build::try_build(attributes) {
+    panic!("failed to run tauri-build: {err:#}");
+  }
 }
