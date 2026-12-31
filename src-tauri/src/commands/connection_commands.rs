@@ -93,12 +93,26 @@ pub async fn delete_connection(
   log::info!("删除连接: {id}");
 
   let target_id = id.clone();
-  with_service_blocking(&service_state, &app_handle, move |service| {
-    service.delete_connection(&target_id)
+  let remaining_connections = with_service_blocking(&service_state, &app_handle, move |service| {
+    service.delete_connection(&target_id)?;
+    Ok(service.get_connections())
   })
   .await?;
   // 删除配置后同步拆掉该连接残留的活动 SSH 隧道（B4）
   tunnels.close(&id).await;
+  // 清理不再被任何剩余连接引用的无主 Security-Scoped Bookmarks（M3-2）
+  {
+    use tauri::Manager;
+    if let Ok(config_dir) = app_handle.path().app_config_dir() {
+      let _ = tokio::task::spawn_blocking(move || {
+        crate::services::sandbox_bookmarks::prune_for_connections(
+          &config_dir,
+          &remaining_connections,
+        );
+      })
+      .await;
+    }
+  }
   Ok(())
 }
 
@@ -215,8 +229,17 @@ pub async fn import_connection_profiles(
 #[tauri::command]
 pub async fn diagnose_connection(
   config: ConnectionProfile,
+  app_handle: AppHandle,
 ) -> Result<crate::services::ConnectionDiagnosis, String> {
   log::info!("诊断连接: {}", config.name);
+  let _sandbox_guards = {
+    use tauri::Manager;
+    app_handle
+      .path()
+      .app_config_dir()
+      .ok()
+      .and_then(|dir| crate::services::sandbox_bookmarks::acquire_for_profile(&dir, &config).ok())
+  };
   Ok(crate::services::diagnose(&config).await)
 }
 
@@ -224,6 +247,54 @@ pub async fn diagnose_connection(
 #[tauri::command]
 pub fn database_file_type(path: String) -> Option<crate::models::DatabaseType> {
   crate::services::connection_probe::database_file_type(&path)
+}
+
+/// 为用户在原生打开对话框选中的路径登记 macOS App Sandbox Security-Scoped Bookmark（M3-2）。
+/// 非 MAS 构建为零开销空操作。
+#[tauri::command]
+pub async fn register_sandbox_bookmark(
+  path: String,
+  scope: crate::services::sandbox_bookmarks::BookmarkScope,
+  app_handle: AppHandle,
+) -> Result<String, String> {
+  use tauri::Manager;
+  let config_dir = app_handle
+    .path()
+    .app_config_dir()
+    .map_err(|error| format!("DATAOMNI_CONFIG_DIR_UNAVAILABLE: {error}"))?;
+  tokio::task::spawn_blocking(move || {
+    crate::services::sandbox_bookmarks::register_bookmark(
+      &config_dir,
+      std::path::Path::new(&path),
+      scope,
+    )
+  })
+  .await
+  .map_err(|error| format!("{SERVICE_STATE_UNAVAILABLE}: {error}"))?
+}
+
+/// 检查目标路径是否已位于容器内或被现有 Security-Scoped Bookmark 覆盖（M3-2）。
+/// 非 MAS 构建恒返回 `true`，前端据此避免任何多余弹窗。
+#[tauri::command]
+pub async fn has_sandbox_bookmark(
+  path: String,
+  scope: crate::services::sandbox_bookmarks::BookmarkScope,
+  app_handle: AppHandle,
+) -> Result<bool, String> {
+  use tauri::Manager;
+  let config_dir = app_handle
+    .path()
+    .app_config_dir()
+    .map_err(|error| format!("DATAOMNI_CONFIG_DIR_UNAVAILABLE: {error}"))?;
+  tokio::task::spawn_blocking(move || {
+    Ok(crate::services::sandbox_bookmarks::has_bookmark(
+      &config_dir,
+      std::path::Path::new(&path),
+      scope,
+    ))
+  })
+  .await
+  .map_err(|error| format!("{SERVICE_STATE_UNAVAILABLE}: {error}"))?
 }
 
 #[tauri::command]
@@ -249,6 +320,21 @@ pub async fn test_connection(
   // 测完即拆临时隧道与临时连接，避免孤儿隧道与池泄漏（B4）。
   let is_draft = resolved.id.trim().is_empty();
   let mut ephemeral_tunnel: Option<ssh_tunnel::ActiveTunnel> = None;
+
+  // Mac App Store 沙盒下，在碰任何本地库文件 / SSH 私钥 / TLS 证书前先激活对应安全作用域（M3-2）
+  let sandbox_guards = {
+    use tauri::Manager;
+    let config_dir = app_handle
+      .path()
+      .app_config_dir()
+      .map_err(|error| format!("DATAOMNI_CONFIG_DIR_UNAVAILABLE: {error}"))?;
+    let profile_for_sandbox = resolved.clone();
+    tokio::task::spawn_blocking(move || {
+      crate::services::sandbox_bookmarks::acquire_for_profile(&config_dir, &profile_for_sandbox)
+    })
+    .await
+    .map_err(|error| format!("{SERVICE_STATE_UNAVAILABLE}: {error}"))??
+  };
 
   let local_port = match resolved.ssh_tunnel.clone() {
     None => None,
@@ -434,6 +520,9 @@ pub async fn test_connection(
   outcome?;
   if let Some(meta) = policy_meta {
     engines.register_connection_meta(connection_string.clone(), meta);
+  }
+  if !is_draft {
+    engines.register_sandbox_guards(connection_string.clone(), sandbox_guards);
   }
   Ok(connection_string)
 }

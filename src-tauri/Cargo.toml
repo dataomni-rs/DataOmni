@@ -32,7 +32,7 @@ oracle = ["dep:oracle"]
 odbc = ["dep:odbc-api"]
 # Mac App Store 沙盒变体（配合 `--no-default-features --features ai,mas` 构建）：
 # 禁用应用内外部更新、启用 Security-Scoped Bookmarks 与容器化 SSH known_hosts（rfcs/mac-app-store.md）
-mas = []
+mas = ["dep:objc2", "dep:objc2-foundation"]
 
 [[test]]
 name = "oracle_smoke"
@@ -144,5 +144,8 @@ windows-sys = { version = "0.60", features = ["Win32_System_Console"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 # 只为认出钥匙串删除被拒的那个码（errSecInvalidOwnerEdit）；keyring 已经依赖同一版本
 security-framework = { version = "3.7", default-features = false }
+# 仅 Mac App Store 沙盒变体（`mas` feature）用于 Security-Scoped Bookmarks，直接复用 Cargo.lock 既有版本
+objc2 = { version = "0.6", optional = true }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSURL", "NSData", "NSString", "NSError", "NSArray"], optional = true }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]

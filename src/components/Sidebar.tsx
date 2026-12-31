@@ -108,6 +108,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     connect,
     connectingProfileId,
     error: connectError,
+    sandboxAccessRequest,
+    reauthorizeAndReconnect,
     clearError: clearConnectError
   } = useProfileConnector();
   const visibleError = connectError ?? connectionError;
@@ -286,7 +288,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {visibleError && (
                 <div className="flex shrink-0 items-start gap-2 border-t border-danger-line bg-danger-soft px-3 py-2 text-xs text-danger">
                   <AlertCircle size={14} className="mt-0.5 shrink-0" />
-                  <span className="min-w-0 flex-1 break-words">{visibleError}</span>
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <span className="block break-words">{visibleError}</span>
+                    {sandboxAccessRequest && (
+                      <button
+                        type="button"
+                        onClick={() => void reauthorizeAndReconnect()}
+                        className="rounded-control border border-danger-line bg-surface px-2 py-0.5 text-xs font-medium text-fg hover:bg-surface-hover"
+                      >
+                        {t('sandbox.reauthorize')}
+                      </button>
+                    )}
+                  </div>
                   <button
                     type="button"
                     onClick={() => {

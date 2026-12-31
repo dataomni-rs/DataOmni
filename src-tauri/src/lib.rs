@@ -102,6 +102,8 @@ pub fn configure_builder() -> tauri::Builder<tauri::Wry> {
       close_sqlx_pool,
       diagnose_connection,
       database_file_type,
+      register_sandbox_bookmark,
+      has_sandbox_bookmark,
       close_ssh_tunnel,
       sql_server_select,
       close_sql_server,

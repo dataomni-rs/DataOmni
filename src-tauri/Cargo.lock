@@ -1627,6 +1627,8 @@ dependencies = [
  "minisign-verify",
  "mongodb",
  "neo4j",
+ "objc2 0.6.4",
+ "objc2-foundation 0.3.2",
  "odbc-api",
  "oracle",
  "pbkdf2 0.12.2",

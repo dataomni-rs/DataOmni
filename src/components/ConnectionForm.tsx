@@ -39,6 +39,13 @@ import {
 } from '../utils/connectionDiagnosis';
 import { describeError } from '../utils/describeError';
 import {
+  ensureSandboxDirectoryAccess,
+  parseSandboxAccessRequired,
+  reauthorizeSandboxAccess,
+  registerSandboxBookmark,
+  type SandboxAccessRequest
+} from '../utils/sandboxBookmarks';
+import {
   createDefaultSshTunnel,
   hasStoredSecret,
   isSshTunnelBlank,
@@ -404,6 +411,8 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
 
   const selectedPreset = serverPresetOf(formData);
 
+  const [sandboxAccessRequest, setSandboxAccessRequest] = useState<SandboxAccessRequest | null>(null);
+
   // 选择数据库文件。选完直接写回路径框，用户仍可手改。
   const handleBrowseDatabaseFile = async () => {
     const type = isFileDatabase(formData.db_type) ? formData.db_type : DatabaseType.SQLite;
@@ -417,6 +426,8 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
     });
 
     if (typeof selected === 'string') {
+      await ensureSandboxDirectoryAccess(selected).catch(() => false);
+      setSandboxAccessRequest(null);
       setFormData(prev => ({
         ...prev,
         database: selected,
@@ -462,7 +473,21 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
   const handleBrowsePrivateKey = async () => {
     const selected = await open({ multiple: false, directory: false });
     if (typeof selected === 'string') {
+      await registerSandboxBookmark(selected, 'file').catch(() => undefined);
+      setSandboxAccessRequest(null);
       updateTunnel({ private_key_path: selected });
+    }
+  };
+
+  // 选 TLS 证书 / 私钥文件，MAS 沙盒下同步登记单文件 Security-Scoped Bookmark
+  const handleBrowseTlsFile = async (
+    field: 'ca_certificate_path' | 'client_certificate_path' | 'client_key_path',
+  ) => {
+    const selected = await open({ multiple: false, directory: false });
+    if (typeof selected === 'string') {
+      await registerSandboxBookmark(selected, 'file').catch(() => undefined);
+      setSandboxAccessRequest(null);
+      setFormData((previous) => ({ ...previous, [field]: selected }));
     }
   };
 
@@ -499,15 +524,32 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
     // 上一次的诊断说的是上一次那组主机端口，留在屏幕上会被当成这次的结论
     setDiagnosis(null);
     setDiagnosisError(null);
+    setSandboxAccessRequest(null);
 
     setPendingAction('test');
     try {
       await testConnection(submittableConfig());
-    } catch {
+    } catch (cause) {
+      const request = parseSandboxAccessRequired(cause);
+      if (request) {
+        setSandboxAccessRequest(request);
+      }
       // 错误已在store中处理
     } finally {
       setPendingAction(null);
     }
+  };
+
+  const handleReauthorizeSandbox = async () => {
+    if (!sandboxAccessRequest) {
+      return;
+    }
+    const granted = await reauthorizeSandboxAccess(sandboxAccessRequest).catch(() => false);
+    if (!granted) {
+      return;
+    }
+    setSandboxAccessRequest(null);
+    await handleTestConnection();
   };
 
   /**
@@ -1561,18 +1603,27 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
                           <label htmlFor="ca-certificate" className="block text-sm font-medium text-fg mb-1">
                             {t('form.caPath')}
                           </label>
-                          <input
-                            id="ca-certificate"
-                            type="text"
-                            value={formData.ca_certificate_path ?? ''}
-                            onChange={(event) => setFormData((previous) => ({
-                              ...previous,
-                              ca_certificate_path: event.target.value
-                            }))}
-                            placeholder="/path/to/ca.pem"
-                            className="w-full px-3 py-2 border border-line-strong rounded-control focus:outline-none focus:ring-2 focus:ring-accent"
-                            {...PLAIN_TEXT_INPUT}
-                          />
+                          <div className="flex gap-2">
+                            <input
+                              id="ca-certificate"
+                              type="text"
+                              value={formData.ca_certificate_path ?? ''}
+                              onChange={(event) => setFormData((previous) => ({
+                                ...previous,
+                                ca_certificate_path: event.target.value
+                              }))}
+                              placeholder="/path/to/ca.pem"
+                              className="min-w-0 flex-1 px-3 py-2 border border-line-strong rounded-control focus:outline-none focus:ring-2 focus:ring-accent"
+                              {...PLAIN_TEXT_INPUT}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void handleBrowseTlsFile('ca_certificate_path')}
+                              className="shrink-0 rounded-control border border-line-strong px-3 py-2 text-sm text-fg transition-colors hover:bg-surface-hover"
+                            >
+                              {t('form.choose')}
+                            </button>
+                          </div>
                         </div>
                         {/* MongoDB 的驱动（和 mongosh 的 --tlsCertificateKeyFile）要证书与私钥
                             在同一个 PEM 文件里，所以只有一格；不替用户拼，那要把私钥另写一份 */}
@@ -1581,18 +1632,27 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
                             <label htmlFor="client-certificate" className="block text-sm font-medium text-fg mb-1">
                               {t('form.mongoClientCertPath')}
                             </label>
-                            <input
-                              id="client-certificate"
-                              type="text"
-                              value={formData.client_certificate_path ?? ''}
-                              onChange={(event) => setFormData((previous) => ({
-                                ...previous,
-                                client_certificate_path: event.target.value
-                              }))}
-                              placeholder="/path/to/client.pem"
-                              className="w-full px-3 py-2 border border-line-strong rounded-control focus:outline-none focus:ring-2 focus:ring-accent"
-                              {...PLAIN_TEXT_INPUT}
-                            />
+                            <div className="flex gap-2">
+                              <input
+                                id="client-certificate"
+                                type="text"
+                                value={formData.client_certificate_path ?? ''}
+                                onChange={(event) => setFormData((previous) => ({
+                                  ...previous,
+                                  client_certificate_path: event.target.value
+                                }))}
+                                placeholder="/path/to/client.pem"
+                                className="min-w-0 flex-1 px-3 py-2 border border-line-strong rounded-control focus:outline-none focus:ring-2 focus:ring-accent"
+                                {...PLAIN_TEXT_INPUT}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => void handleBrowseTlsFile('client_certificate_path')}
+                                className="shrink-0 rounded-control border border-line-strong px-3 py-2 text-sm text-fg transition-colors hover:bg-surface-hover"
+                              >
+                                {t('form.choose')}
+                              </button>
+                            </div>
                             <p className="text-xs text-fg-muted mt-1">{t('form.mongoClientCertHint')}</p>
                           </div>
                         )}
@@ -1607,35 +1667,53 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
                           <label htmlFor="client-certificate" className="block text-sm font-medium text-fg mb-1">
                             {t('form.clientCertPath')}
                           </label>
-                          <input
-                            id="client-certificate"
-                            type="text"
-                            value={formData.client_certificate_path ?? ''}
-                            onChange={(event) => setFormData((previous) => ({
-                              ...previous,
-                              client_certificate_path: event.target.value
-                            }))}
-                            placeholder="/path/to/client.crt"
-                            className="w-full px-3 py-2 border border-line-strong rounded-control focus:outline-none focus:ring-2 focus:ring-accent"
-                            {...PLAIN_TEXT_INPUT}
-                          />
+                          <div className="flex gap-2">
+                            <input
+                              id="client-certificate"
+                              type="text"
+                              value={formData.client_certificate_path ?? ''}
+                              onChange={(event) => setFormData((previous) => ({
+                                ...previous,
+                                client_certificate_path: event.target.value
+                              }))}
+                              placeholder="/path/to/client.crt"
+                              className="min-w-0 flex-1 px-3 py-2 border border-line-strong rounded-control focus:outline-none focus:ring-2 focus:ring-accent"
+                              {...PLAIN_TEXT_INPUT}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void handleBrowseTlsFile('client_certificate_path')}
+                              className="shrink-0 rounded-control border border-line-strong px-3 py-2 text-sm text-fg transition-colors hover:bg-surface-hover"
+                            >
+                              {t('form.choose')}
+                            </button>
+                          </div>
                         </div>
                         <div>
                           <label htmlFor="client-key" className="block text-sm font-medium text-fg mb-1">
                             {t('form.clientKeyPath')}
                           </label>
-                          <input
-                            id="client-key"
-                            type="text"
-                            value={formData.client_key_path ?? ''}
-                            onChange={(event) => setFormData((previous) => ({
-                              ...previous,
-                              client_key_path: event.target.value
-                            }))}
-                            placeholder="/path/to/client.key"
-                            className="w-full px-3 py-2 border border-line-strong rounded-control focus:outline-none focus:ring-2 focus:ring-accent"
-                            {...PLAIN_TEXT_INPUT}
-                          />
+                          <div className="flex gap-2">
+                            <input
+                              id="client-key"
+                              type="text"
+                              value={formData.client_key_path ?? ''}
+                              onChange={(event) => setFormData((previous) => ({
+                                ...previous,
+                                client_key_path: event.target.value
+                              }))}
+                              placeholder="/path/to/client.key"
+                              className="min-w-0 flex-1 px-3 py-2 border border-line-strong rounded-control focus:outline-none focus:ring-2 focus:ring-accent"
+                              {...PLAIN_TEXT_INPUT}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void handleBrowseTlsFile('client_key_path')}
+                              className="shrink-0 rounded-control border border-line-strong px-3 py-2 text-sm text-fg transition-colors hover:bg-surface-hover"
+                            >
+                              {t('form.choose')}
+                            </button>
+                          </div>
                         </div>
                         </>
                         )}
@@ -1703,7 +1781,19 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
               {testSucceeded
                 ? <CheckCircle size={15} className="mt-0.5 shrink-0" />
                 : <AlertCircle size={15} className="mt-0.5 shrink-0" />}
-              <span className="min-w-0 flex-1 break-words">{testResult.message}</span>
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <span className="block break-words">{testResult.message}</span>
+                {!testSucceeded && sandboxAccessRequest && (
+                  <button
+                    type="button"
+                    onClick={() => void handleReauthorizeSandbox()}
+                    disabled={isLoading}
+                    className="rounded-control border border-danger-line bg-surface px-2.5 py-1 text-xs font-medium text-fg hover:bg-surface-hover disabled:opacity-50"
+                  >
+                    {t('sandbox.reauthorize')}
+                  </button>
+                )}
+              </div>
             </div>
           )}
 

@@ -38,7 +38,15 @@ export function WelcomeScreen({ onConnect, onEdit }: WelcomeScreenProps) {
   const connections = useConnectionStore((state) => state.connections);
   const loadConnections = useConnectionStore((state) => state.loadConnections);
   const loadError = useConnectionStore((state) => state.loadError);
-  const { connect, openDatabaseFile, connectingProfileId, error, clearError } = useProfileConnector();
+  const {
+    connect,
+    openDatabaseFile,
+    connectingProfileId,
+    error,
+    sandboxAccessRequest,
+    reauthorizeAndReconnect,
+    clearError
+  } = useProfileConnector();
   const [edition, setEdition] = useState<EditionInfo>({ productName: 'DataOmni', offlineMode: false });
   // 导入 / 导出的结果就写在这一页上：插件的 message 框在 macOS 打包版里不弹（见 dialogUsage.test.ts）
   const [transfer, setTransfer] = useState<{ failed: boolean; text: string } | null>(null);
@@ -105,7 +113,18 @@ export function WelcomeScreen({ onConnect, onEdit }: WelcomeScreenProps) {
         {error && (
           <div className="mt-4 flex shrink-0 items-start gap-2 rounded-control border border-danger-line bg-danger-soft px-3 py-2 text-xs text-danger">
             <AlertCircle size={14} className="mt-0.5 shrink-0" />
-            <span className="min-w-0 flex-1 break-words">{error}</span>
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <span className="block break-words">{error}</span>
+              {sandboxAccessRequest && (
+                <button
+                  type="button"
+                  onClick={() => void reauthorizeAndReconnect()}
+                  className="rounded-control border border-danger-line bg-surface px-2.5 py-1 text-xs font-medium text-fg hover:bg-surface-hover"
+                >
+                  {t('sandbox.reauthorize')}
+                </button>
+              )}
+            </div>
             <button
               type="button"
               onClick={clearError}

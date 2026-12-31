@@ -43,6 +43,7 @@ const MESSAGES: Readonly<Record<string, TranslationKey>> = {
   DATAOMNI_CREDENTIAL_STORE_LOCKED: 'error.backend.credentialStoreLocked',
   DATAOMNI_CREDENTIAL_DELETE_FAILED: 'error.backend.credentialDeleteFailed',
   DATAOMNI_CREDENTIAL_MISSING: 'error.backend.credentialMissing',
+  DATAOMNI_SANDBOX_ACCESS_REQUIRED: 'error.backend.sandboxFileAccessRequired',
   DATAOMNI_AGENT_GRANT_UPGRADE_REQUIRED: 'error.backend.agentGrantUpgradeRequired',
   // 不带前缀：连接流程按这个原串认出「去要口令」（`useProfileConnector`），改名要两头一起改
   SESSION_PASSWORD_REQUIRED: 'connect.passwordRequired',
@@ -301,6 +302,15 @@ export function translateBackendMessage(message: string): string {
       return translateNow('error.driver.saslUnsupported', { detail: message.trim() });
     }
     return message.trim();
+  }
+  if (parsed.key === 'error.backend.sandboxFileAccessRequired') {
+    const scopeMatch = /^\[(directory|file)\]\s*([\s\S]*)$/.exec(parsed.detail);
+    if (scopeMatch) {
+      const targetKey: TranslationKey = scopeMatch[1] === 'directory'
+        ? 'error.backend.sandboxDirectoryAccessRequired'
+        : 'error.backend.sandboxFileAccessRequired';
+      return translateNow(targetKey, { detail: scopeMatch[2].trim() });
+    }
   }
   return translateNow(parsed.key, { detail: parsed.detail });
 }

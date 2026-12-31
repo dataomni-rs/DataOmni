@@ -11,6 +11,12 @@ import { withTimeout } from '../utils/withTimeout';
 import { describeError } from '../utils/describeError';
 import { isCredentialMissing, isSessionPasswordRequired } from '../utils/backendError';
 import {
+  ensureSandboxDirectoryAccess,
+  parseSandboxAccessRequired,
+  reauthorizeSandboxAccess,
+  type SandboxAccessRequest
+} from '../utils/sandboxBookmarks';
+import {
   connectionNameFromFile,
   databaseFileExtensions,
   databaseTypeOfFile,
@@ -51,6 +57,10 @@ export interface ProfileConnector {
   /** 正在连接的配置 id，用于在列表行上显示进行中 */
   connectingProfileId: string | null;
   error: string | null;
+  /** MAS 沙盒下缺少 Bookmark 权限时的待重授权请求 */
+  sandboxAccessRequest: SandboxAccessRequest | null;
+  /** 一键弹出系统授权面板并自动重试上一次连接 */
+  reauthorizeAndReconnect: () => Promise<void>;
   clearError: () => void;
 }
 
@@ -60,6 +70,10 @@ export function useProfileConnector(): ProfileConnector {
   const openConnectionForm = useAppStore((state) => state.openConnectionForm);
   const [connectingProfileId, setConnectingProfileId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [sandboxRetry, setSandboxRetry] = useState<{
+    profile: ConnectionProfile;
+    request: SandboxAccessRequest;
+  } | null>(null);
   const activeAttemptRef = useRef(0);
   // 侧边栏、欢迎页、⌘K 各有一份 connector：从别处连上了，这一份上次失败的提示也就过时了
   const connectedProfileId = useAppStore((state) => (
@@ -68,12 +82,14 @@ export function useProfileConnector(): ProfileConnector {
   useEffect(() => {
     if (connectedProfileId) {
       setError(null);
+      setSandboxRetry(null);
     }
   }, [connectedProfileId]);
 
   const connect = useCallback(async (profile: ConnectionProfile): Promise<ConnectResult> => {
     const attempt = ++activeAttemptRef.current;
     setError(null);
+    setSandboxRetry(null);
     setConnectingProfileId(profile.id);
 
     try {
@@ -115,6 +131,10 @@ export function useProfileConnector(): ProfileConnector {
         return 'password-required';
       }
 
+      const sandboxRequest = parseSandboxAccessRequired(cause);
+      if (sandboxRequest) {
+        setSandboxRetry({ profile, request: sandboxRequest });
+      }
       setError(message || t('error.connectFailed'));
       return 'failed';
     } finally {
@@ -141,6 +161,11 @@ export function useProfileConnector(): ProfileConnector {
     });
 
     if (typeof selected !== 'string') {
+      return;
+    }
+    const authorized = await ensureSandboxDirectoryAccess(selected);
+    if (!authorized) {
+      setError(t('sandbox.folderAuthCancelled'));
       return;
     }
     // 文件头说了算：`.db` 两家都有人用。空文件（新库）或读不到时才按扩展名
@@ -183,11 +208,33 @@ export function useProfileConnector(): ProfileConnector {
     }
   }, [connect, t]);
 
+  const reauthorizeAndReconnect = useCallback(async () => {
+    if (!sandboxRetry) {
+      return;
+    }
+    const { profile, request } = sandboxRetry;
+    try {
+      const granted = await reauthorizeSandboxAccess(request);
+      if (!granted) {
+        return;
+      }
+      setSandboxRetry(null);
+      await connect(profile);
+    } catch (cause) {
+      setError(describeError(cause));
+    }
+  }, [connect, sandboxRetry]);
+
   return {
     connect,
     openDatabaseFile,
     connectingProfileId,
     error,
-    clearError: useCallback(() => setError(null), [])
+    sandboxAccessRequest: sandboxRetry?.request ?? null,
+    reauthorizeAndReconnect,
+    clearError: useCallback(() => {
+      setError(null);
+      setSandboxRetry(null);
+    }, [])
   };
 }
