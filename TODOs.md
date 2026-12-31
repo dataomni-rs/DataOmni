@@ -96,7 +96,7 @@
   - [x] M3-2 基于既有 `objc2-foundation 0.3.2` 的双层 Security-Scoped Bookmarks 持久化与目录授权闭环（`services/sandbox_bookmarks.rs` + `DATAOMNI_SANDBOX_ACCESS_REQUIRED` 一键重授权）（`8f8a890`，`Cargo.lock` 零新增 crate，默认/`mas` 双特性单测 5/5 + `clippy -D warnings` 及前端 6 文件 40/40 + `tsc`/`eslint`/`catalog`/`dialogUsage` 全绿）
   - [x] M3-3 沙盒写盘与备份兼容（5 处用户保存目标 `.part` 沙盒适配、DuckDB 选父目录备份、MAS 屏蔽外部 CLI 备份并返回 `DATAOMNI_BACKUP_SANDBOX_UNAVAILABLE`）（`cf858c2`，默认/`mas` 双特性 `sandbox_write` 3/3 + `backup` 18/18 + `export_writer` 13/13 + Parquet 往返 + `clippy -D warnings` 及前端 31/31 + `backendError` 14/14 + `tsc`/`eslint` 全绿）
   - [x] M3-4 容器化 SSH `known_hosts`（`<app_config_dir>/known_hosts`）与受控一键指纹校验写入 + 导入已有 `known_hosts`（`512d4fe`，默认/`mas` 双特性 `ssh_tunnel` 12/12 含指纹不一致/MITM 覆盖/换行注入反向门 + `clippy -D warnings` 及前端 47/47 + `tsc`/`eslint` 全绿）
-  - [ ] M3-5 沙盒边界收敛（MAS 去 `/usr/bin/security` 回退、设置页与表单隐藏沙盒不可用的外部 CLI/MCP 入口并清晰说明、`diagnostics` 附渠道）
+  - [x] M3-5 沙盒边界收敛（MAS 去 `/usr/bin/security` 回退、设置页与表单隐藏沙盒不可用的外部 CLI/MCP 入口并清晰说明、`diagnostics` 附渠道）（`78d849a`，`connection_service` 43/43 + 默认/`mas` `clippy -D warnings` 及前端 4 文件 35/35 + `tsc`/`eslint` 全绿）
   - [ ] M3-6 内置一键示例 SQLite 数据库（社区版 + MAS 共享，满足 App Review 2.1 无外部服务器完整体验）
   - [ ] M3-7 外部上架证书与描述文件申请（人工，仅 `.pkg` 提审 App Store Connect 必需，不阻塞 `M3-1`–`M3-6` 开发与本机真沙盒实测）：在 Apple Developer（Team `PGX36YNATP`）生成 CSR → 注册 macOS Explicit App ID `com.dataomni.app` → 申请并导入 `Apple Distribution` 与 `Mac Installer Distribution`（旧名 `3rd Party Mac Developer Installer`，勿选 `Developer ID Installer`）两张证书 → 生成下载 `Mac App Store Connect` 描述文件（`.provisionprofile`）→ 在 App Store Connect 创建 `com.dataomni.app` macOS 应用条目
 
