@@ -113,6 +113,14 @@ if printf '%s' "$entitlements_xml" | grep -q 'com.apple.security.cs.disable-libr
   exit 1
 fi
 
+# 核验 4：MAS 二进制绝不能链接 OSAKit（自更新器引入的 AppleScript 框架）或非系统动态库
+linked_libs="$(otool -L "$bundle/Contents/MacOS/dataomni" 2>/dev/null || true)"
+if printf '%s' "$linked_libs" | grep -Eq 'OSAKit|libclntsh|libodbc|/opt/homebrew|/usr/local/lib'; then
+  echo "MAS 二进制意外链接了禁止的动态库：" >&2
+  printf '%s\n' "$linked_libs" >&2
+  exit 1
+fi
+
 codesign --verify --deep --strict --verbose=2 "$bundle"
 echo "MAS 沙盒 .app 核验通过：$bundle"
 
