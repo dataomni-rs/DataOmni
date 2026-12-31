@@ -18,7 +18,7 @@ use crate::services::csv_import::{
   MAX_RECORDED_ERRORS, PAUSE_POLL,
 };
 use crate::services::export_writer::{
-  part_path_for, ExportProgress, ExportSummary, PartFile, DIRECTORY_MISSING, EXPORT_CANCELLED,
+  part_path_for, ExportProgress, ExportSummary, DIRECTORY_MISSING, EXPORT_CANCELLED,
   EXPORT_CANCELLED_CODE, EXPORT_WRITE_FAILED, FILE_CREATE_FAILED, FILE_RENAME_FAILED,
   PROGRESS_INTERVAL,
 };
@@ -1498,9 +1498,13 @@ async fn write_cursor_to_file(
   cancelled: &mut (dyn FnMut() -> bool + Send),
 ) -> Result<ExportSummary, QueryError> {
   let part_path = part_path_for(path);
-  let mut guard = PartFile { path: part_path.clone(), armed: true };
-  let file = std::fs::File::create(&part_path).map_err(|error| {
-    QueryError::message(format!("{FILE_CREATE_FAILED}: {} · {error}", part_path.display()))
+  let (file, guard) = crate::services::sandbox_write::StreamingExportTarget::open(
+    path,
+    part_path,
+    cfg!(feature = "mas"),
+  )
+  .map_err(|(failed_path, error)| {
+    QueryError::message(format!("{FILE_CREATE_FAILED}: {} · {error}", failed_path.display()))
   })?;
   let mut stream_writer = JsonStreamWriter::new(BufWriter::new(file), format, json_array);
   let mut last_report = std::time::Instant::now();
@@ -1520,10 +1524,9 @@ async fn write_cursor_to_file(
     }
   }
   let (rows_written, bytes_written) = stream_writer.finish()?;
-  std::fs::rename(&part_path, path).map_err(|error| {
+  guard.commit().map_err(|error| {
     QueryError::message(format!("{FILE_RENAME_FAILED}: {} · {error}", path.display()))
   })?;
-  guard.armed = false;
 
   progress(ExportProgress { rows_written, bytes_written });
   Ok(ExportSummary { rows_written, bytes_written, path: path.to_string_lossy().to_string() })

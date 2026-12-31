@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import type { ConnectionProfile, TlsMode } from '../contracts';
 import { ENVIRONMENT_NAME_KEYS } from '../contracts/environment';
@@ -9,6 +9,7 @@ import { serverLabel } from '../utils/serverPresets';
 import { serverAddress } from '../utils/mongoConnection';
 import { isFileDatabase } from '../utils/databaseFiles';
 import { backupSupported, startDatabaseBackup } from '../utils/databaseBackup';
+import { loadInstallChannel, type InstallChannel } from '../utils/updateCheck';
 import { isImeKeyEvent } from '../utils/shortcuts';
 
 /** 与连接表单里 TLS 下拉的选项同名 */
@@ -47,6 +48,21 @@ function Row({ label, value }: { label: string; value: string }) {
 export function ConnectionInfoDialog({ connection, session, onClose }: ConnectionInfoDialogProps) {
   const t = useLanguageStore((state) => state.t);
   const fileDatabase = isFileDatabase(connection.db_type);
+  const [installChannel, setInstallChannel] = useState<InstallChannel>('standalone');
+
+  useEffect(() => {
+    let cancelled = false;
+    loadInstallChannel()
+      .then((value) => {
+        if (!cancelled) {
+          setInstallChannel(value);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -123,7 +139,7 @@ export function ConnectionInfoDialog({ connection, session, onClose }: Connectio
           </div>
         </div>
 
-        {backupSupported(connection) && (
+        {backupSupported(connection, installChannel) ? (
           <div className="flex items-center gap-3 border-t border-line px-5 py-3">
             <p className="min-w-0 flex-1 text-xs text-fg-subtle">
               {t(connection.db_type === 'duckdb'
@@ -145,7 +161,11 @@ export function ConnectionInfoDialog({ connection, session, onClose }: Connectio
               {t('backup.action')}
             </button>
           </div>
-        )}
+        ) : installChannel === 'macAppStore' && (backupSupported(connection) || connection.db_type === 'mongodb') ? (
+          <div className="border-t border-line px-5 py-3">
+            <p className="text-xs text-fg-subtle">{t('backup.sandboxUnavailableHint')}</p>
+          </div>
+        ) : null}
       </div>
     </div>
   );

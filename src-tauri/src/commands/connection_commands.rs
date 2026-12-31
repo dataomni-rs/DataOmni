@@ -181,10 +181,14 @@ pub async fn export_connections(
   })
   .await?;
   tokio::task::spawn_blocking(move || {
-    // 和连接配置、导出、备份一样先写 .part 再改名：覆盖一份旧的导出时，写到一半不会把它弄坏
+    // 非 MAS 保持原样先写同目录 .part 再改名；MAS 单文件授权下走容器 tmp 暂存再写回（M3-3）
     let part = target.with_extension("json.part");
-    std::fs::write(&part, document).map_err(|error| format!("{}: {error}", part.display()))?;
-    std::fs::rename(&part, &target).map_err(|error| format!("{path}: {error}"))?;
+    crate::services::sandbox_write::write_bytes_with_policy(
+      &target,
+      &part,
+      document.as_bytes(),
+      cfg!(feature = "mas"),
+    )?;
     Ok(count)
   })
   .await

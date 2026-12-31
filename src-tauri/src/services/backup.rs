@@ -33,6 +33,12 @@ pub const BACKUP_COCKROACH: &str = "DATAOMNI_BACKUP_COCKROACH";
 pub const BACKUP_TIDB: &str = "DATAOMNI_BACKUP_TIDB";
 /// mysqldump 只备份一个库，连接上没填库名就不知道备份哪个
 pub const BACKUP_NO_DATABASE: &str = "DATAOMNI_BACKUP_NO_DATABASE";
+/// Mac App Store 沙盒下无法调用外部 pg_dump / mysqldump / mongodump CLI 工具（M3-3，E3 实测确认）
+pub const BACKUP_SANDBOX_UNAVAILABLE: &str = "DATAOMNI_BACKUP_SANDBOX_UNAVAILABLE";
+
+fn backup_with_tool_allowed(is_mas_build: bool) -> bool {
+  !is_mas_build
+}
 
 /// 备份的形态，前端据此说「文件」还是「目录」、怎么恢复
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -52,7 +58,14 @@ pub async fn backup_embedded<'a>(
   target: &Path,
 ) -> Result<BackupKind, QueryError> {
   let pool = pool.into();
-  let part = part_path(target);
+  // MAS 下 SQLite 单文件保存目标不能在同目录建 .part，先 VACUUM INTO 容器临时文件再写回目标（M3-3）
+  let use_container_staging =
+    cfg!(feature = "mas") && matches!(pool, PoolRef::Sqlx(crate::services::DbPool::Sqlite(_)));
+  let part = if use_container_staging {
+    crate::services::sandbox_write::staged_temp_file_path("sqlite-backup", "sqlite")
+  } else {
+    part_path(target)
+  };
   // VACUUM INTO / EXPORT DATABASE 不收绑定参数，路径只能写成字面量；单引号写两遍是两家共同的规则
   let (kind, statement) = match pool {
     PoolRef::Sqlx(crate::services::DbPool::Sqlite(_)) => {
@@ -84,7 +97,12 @@ pub async fn backup_embedded<'a>(
     }
   }
   // 文件的改名会顶掉同名的旧文件（保存对话框已经问过要不要替换）；目录走到这里时目标一定不存在
-  std::fs::rename(&part, target).map_err(|error| {
+  let finalize_result = if use_container_staging {
+    crate::services::sandbox_write::finalize_staged_file(&part, target)
+  } else {
+    std::fs::rename(&part, target)
+  };
+  finalize_result.map_err(|error| {
     remove_path(&part);
     QueryError::message(format!("{BACKUP_FAILED}: {} · {error}", target.display()))
   })?;
@@ -184,6 +202,9 @@ fn stderr_tail(stderr: &[u8]) -> String {
 }
 
 fn require_tool(names: &[&str]) -> Result<PathBuf, QueryError> {
+  if !backup_with_tool_allowed(cfg!(feature = "mas")) {
+    return Err(QueryError::message(BACKUP_SANDBOX_UNAVAILABLE));
+  }
   names
     .iter()
     .find_map(|name| find_tool(name))
@@ -1052,5 +1073,19 @@ mod tests {
       backup_embedded(PoolRef::DuckDb(&pool), &target).await.expect_err("existing target");
     assert!(error.message.starts_with(BACKUP_TARGET_EXISTS), "{}", error.message);
     std::fs::remove_dir_all(&dir).ok();
+  }
+
+  #[tokio::test]
+  async fn external_cli_backup_is_blocked_on_mas_sandbox_builds() {
+    assert!(!backup_with_tool_allowed(true));
+    assert!(backup_with_tool_allowed(false));
+
+    if cfg!(feature = "mas") {
+      let profile = ConnectionProfile { db_type: DatabaseType::PostgreSQL, ..Default::default() };
+      let err = backup_with_tool(&profile, None, Path::new("/tmp/mas-blocked.dump"), None)
+        .await
+        .expect_err("MAS build must reject external CLI backups");
+      assert_eq!(err.message, BACKUP_SANDBOX_UNAVAILABLE);
+    }
   }
 }

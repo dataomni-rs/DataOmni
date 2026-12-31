@@ -38,6 +38,7 @@ pub mod query_session;
 pub mod read_only_gate;
 pub mod redis;
 pub mod sandbox_bookmarks;
+pub mod sandbox_write;
 pub mod schema_metadata;
 pub mod session_target;
 pub mod sql_server;

@@ -1,20 +1,29 @@
-import { save } from '@tauri-apps/plugin-dialog';
+import { open, save } from '@tauri-apps/plugin-dialog';
 import { DatabaseType, type ConnectionProfile } from '../contracts';
+import { translateNow } from '../stores/languageStore';
 import { taskTitleFields, useTaskStore } from '../stores/taskStore';
 import { isFileDatabase } from './databaseFiles';
 import { serverPresetOf } from './serverPresets';
+import { loadInstallChannel, type InstallChannel } from './updateCheck';
 
 /**
  * 「备份这个连接」的入口（连接信息、命令面板）给不给。MongoDB 不在这里：它按库备份，
  * 入口在对象树的库上（见 `startDatabaseBackup` 的 `database`）。
  *
  * 能不能在这里备份：嵌入式库用库里自带的办法；PostgreSQL / MySQL 用本机的 pg_dump / mysqldump
- * （找不到时任务里说装什么）。CockroachDB、TiDB 走兼容的连接类型，但那两个工具对它们不管用，
+ * （找不到时任务里说装什么；Mac App Store 沙盒版物理无法调用外部 CLI，只开放嵌入式库备份）。
+ * CockroachDB、TiDB 走兼容的连接类型，但那两个工具对它们不管用，
  * 各有自己的办法（`BACKUP`、Dumpling）；mysqldump 一次备份一个库，连接上没填库名就不给入口
  */
-export function backupSupported(connection: Pick<ConnectionProfile, 'db_type' | 'options' | 'database'>): boolean {
+export function backupSupported(
+  connection: Pick<ConnectionProfile, 'db_type' | 'options' | 'database'>,
+  installChannel?: InstallChannel,
+): boolean {
   if (isFileDatabase(connection.db_type)) {
     return true;
+  }
+  if (installChannel === 'macAppStore') {
+    return false;
   }
   if (connection.db_type === DatabaseType.PostgreSQL) {
     return serverPresetOf(connection) !== 'cockroachdb';
@@ -63,12 +72,31 @@ export function backupTaskName(connection: Pick<ConnectionProfile, 'name' | 'db_
  * `database` 只给 MongoDB：备份哪个库（它连接上的「数据库」那格是认证库）
  */
 export async function startDatabaseBackup(connection: ConnectionProfile, database?: string): Promise<void> {
+  const channel = await loadInstallChannel();
   const mongo = connection.db_type === DatabaseType.MongoDB;
-  if (mongo ? !database : !backupSupported(connection)) {
+  if (channel === 'macAppStore' && !isFileDatabase(connection.db_type)) {
+    return;
+  }
+  if (mongo ? !database : !backupSupported(connection, channel)) {
     return;
   }
   const source = (mongo ? database : connection.database) || connection.name;
-  const path = await save({ defaultPath: backupName(source, connection.db_type) });
+  const defaultName = backupName(source, connection.db_type);
+  let path: string | null = null;
+  if (channel === 'macAppStore' && connection.db_type === DatabaseType.DuckDB) {
+    // MAS 沙盒下 DuckDB EXPORT DATABASE 需要新建目录，改选已授权父目录并拼接子目录名（M3-3）
+    const parentDir = await open({
+      directory: true,
+      multiple: false,
+      title: translateNow('backup.chooseDuckdbFolderTitle'),
+    });
+    if (typeof parentDir === 'string') {
+      const normalizedParent = parentDir.replace(/\/+$/, '') || '/';
+      path = normalizedParent === '/' ? `/${defaultName}` : `${normalizedParent}/${defaultName}`;
+    }
+  } else {
+    path = await save({ defaultPath: defaultName });
+  }
   // 取消保存对话框不是错误
   if (!path) {
     return;

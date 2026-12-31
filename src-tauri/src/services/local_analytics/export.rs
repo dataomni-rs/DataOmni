@@ -97,7 +97,12 @@ pub fn export_parquet_from_session(
   }
 
   let file_name = output_path.file_name().and_then(|n| n.to_str()).unwrap_or("export.parquet");
-  let tmp_path = parent.join(format!(".{file_name}.tmp-{}", Uuid::new_v4()));
+  // 非 MAS 保持同目录临时文件 + 原子 rename；MAS 单文件授权下先写容器 temp_dir 再写回目标（M3-3）
+  let tmp_path = if cfg!(feature = "mas") {
+    crate::services::sandbox_write::staged_temp_file_path("parquet", "parquet")
+  } else {
+    parent.join(format!(".{file_name}.tmp-{}", Uuid::new_v4()))
+  };
   let tmp_str = tmp_path
     .to_str()
     .ok_or_else(|| QueryError::message("Temporary export path is not valid UTF-8"))?;
@@ -111,7 +116,12 @@ pub fn export_parquet_from_session(
     return Err(err);
   }
 
-  if let Err(err) = std::fs::rename(&tmp_path, output_path) {
+  let finalize_res = if cfg!(feature = "mas") {
+    crate::services::sandbox_write::finalize_staged_file(&tmp_path, output_path)
+  } else {
+    std::fs::rename(&tmp_path, output_path)
+  };
+  if let Err(err) = finalize_res {
     let _ = std::fs::remove_file(&tmp_path);
     return Err(QueryError::message(format!(
       "Failed to finalize Parquet export {}: {err}",
