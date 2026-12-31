@@ -18,5 +18,5 @@
 
 - 两种安装包都列上了：NSIS 按用户装（`%LOCALAPPDATA%\DataOmni`），MSI 按机器装（`C:\Program Files\DataOmni`）。
   `winget install DataOmni.DataOmni` 默认装哪种由 winget 决定，`--scope user` / `--scope machine` 可以指定。
-- `PackageUrl` 与 `PublisherUrl` 指向官网 `https://dataomni.dev`；`LicenseUrl` 与 `ReleaseNotesUrl` 指向 `dataomni-rs/DataOmni`。
-- 清单对着 winget 官方的 1.10.0 JSON Schema 校验过。
+- `PackageUrl` 与 `PublisherUrl` 指向官网 `https://dataomni.dev`；`PrivacyUrl` 指向 `https://dataomni.dev/privacy/`；`LicenseUrl` 与 `ReleaseNotesUrl` 指向 `dataomni-rs/DataOmni`。
+- 清单对着 winget 官方的 1.28.0 JSON Schema 校验过。
