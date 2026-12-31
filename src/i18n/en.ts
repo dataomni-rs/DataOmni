@@ -140,6 +140,7 @@ export const en: Translations = {
   'welcome.hint': 'Pick a connection, or create one.',
   'welcome.editConnection': 'Edit connection: {name}',
   'welcome.openDatabaseFileEllipsis': 'Open a database file…',
+  'welcome.openDemoDatabase': 'Open demo database',
   'welcome.importConnections': 'Import connections…',
   'welcome.exportConnections': 'Export connections…',
   'connectionTransfer.exported': 'Exported {count} connections to {path}. The file contains no passwords or SSH keys.',

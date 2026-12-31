@@ -107,6 +107,7 @@ pub fn configure_builder() -> tauri::Builder<tauri::Wry> {
       close_ssh_tunnel,
       trust_ssh_host_key,
       import_known_hosts,
+      ensure_demo_database,
       sql_server_select,
       close_sql_server,
       oracle_select,

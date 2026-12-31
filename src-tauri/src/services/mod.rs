@@ -12,6 +12,7 @@ pub mod connection_service;
 pub mod credential_provider;
 pub mod csv_import;
 pub mod dameng;
+pub mod demo_database;
 pub mod duckdb;
 pub mod elasticsearch;
 pub mod er_diagram;

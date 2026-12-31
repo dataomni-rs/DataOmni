@@ -876,3 +876,57 @@ pub async fn import_known_hosts(
     .await
     .map_err(|error| format!("{SERVICE_STATE_UNAVAILABLE}: {error}"))?
 }
+
+/// 幂等创建并登记内置示例 SQLite 数据库连接（M3-6，社区版与 Mac App Store 共享）。
+/// 位于 `<app_config_dir>/demo/dataomni-demo.sqlite`，沙盒下无需额外目录授权即可直接体验全功能。
+#[tauri::command]
+pub async fn ensure_demo_database(
+  locale: Option<String>,
+  reset: Option<bool>,
+  app_handle: AppHandle,
+  service_state: State<'_, ConnectionServiceState>,
+  engines: State<'_, EngineRegistries>,
+) -> Result<ConnectionProfile, String> {
+  use tauri::Manager;
+  let _ = locale;
+  let should_reset = reset.unwrap_or(false);
+  let config_dir = app_handle
+    .path()
+    .app_config_dir()
+    .map_err(|error| format!("DATAOMNI_CONFIG_DIR_UNAVAILABLE: {error}"))?;
+
+  let demo_path = crate::services::demo_database::demo_database_path(&config_dir);
+  let demo_path_str = demo_path.to_string_lossy().into_owned();
+  if should_reset {
+    let conn_key = crate::services::sqlite_path::sqlite_connection_string(&demo_path_str);
+    engines.remove_connection_meta(&conn_key);
+    let _ = crate::services::sqlx_pool::close(&engines.sqlx, &conn_key);
+  }
+
+  let ensured =
+    crate::services::demo_database::ensure_demo_database_file(&config_dir, should_reset).await?;
+  let ensured_str = ensured.to_string_lossy().into_owned();
+
+  with_service_blocking(&service_state, &app_handle, move |service| {
+    if let Some(existing) = service.get_connections().into_iter().find(|profile| {
+      profile.db_type == DatabaseType::SQLite && profile.database.as_deref() == Some(&ensured_str)
+    }) {
+      return Ok(existing);
+    }
+
+    let profile = ConnectionProfile {
+      name: crate::services::demo_database::DEMO_CONNECTION_NAME.to_string(),
+      db_type: DatabaseType::SQLite,
+      database: Some(ensured_str),
+      save_password: false,
+      environment: crate::models::ConnectionEnvironment::Development,
+      ..Default::default()
+    };
+    let id = service.create_connection(profile)?;
+    service
+      .get_connection(&id)
+      .cloned()
+      .ok_or_else(|| crate::services::connection_service::CONNECTION_NOT_FOUND.to_string())
+  })
+  .await
+}

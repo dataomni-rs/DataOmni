@@ -156,6 +156,7 @@ export const zh = {
   'welcome.hint': '选择一个连接，或新建一个。',
   'welcome.editConnection': '编辑连接：{name}',
   'welcome.openDatabaseFileEllipsis': '打开数据库文件…',
+  'welcome.openDemoDatabase': '打开示例数据库',
   'welcome.importConnections': '导入连接…',
   'welcome.exportConnections': '导出连接…',
   'connectionTransfer.exported': '已导出 {count} 个连接到 {path}。文件里没有口令和 SSH 密钥。',
