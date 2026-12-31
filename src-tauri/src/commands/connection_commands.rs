@@ -343,7 +343,13 @@ pub async fn test_connection(
   let local_port = match resolved.ssh_tunnel.clone() {
     None => None,
     Some(tunnel) => {
-      let Some(known_hosts) = ssh_tunnel::default_known_hosts() else {
+      let config_dir = {
+        use tauri::Manager;
+        app_handle.path().app_config_dir().ok()
+      };
+      let Some(known_hosts) =
+        ssh_tunnel::default_known_hosts_with_config_dir(config_dir.as_deref())
+      else {
         return Err(crate::services::connection_service::KNOWN_HOSTS_NO_HOME.to_string());
       };
       if is_draft {
@@ -826,4 +832,47 @@ pub async fn close_ssh_tunnel(
 ) -> Result<(), String> {
   tunnels.close(&connection_id).await;
   Ok(())
+}
+
+/// 受控信任一台首次连接的 SSH 跳板机主机公钥（M3-4）：
+/// 后端重新执行仅含密钥交换的轻量握手，确认对端公钥 SHA-256 指纹与 `expected_fingerprint` 逐字节一致，
+/// 且绝不覆盖同主机已有冲突记录，随后原子追加至当前渠道对应的 `known_hosts`。
+#[tauri::command]
+pub async fn trust_ssh_host_key(
+  host: String,
+  port: u16,
+  expected_fingerprint: String,
+  app_handle: AppHandle,
+) -> Result<(), String> {
+  let config_dir = {
+    use tauri::Manager;
+    app_handle.path().app_config_dir().ok()
+  };
+  let Some(known_hosts) = ssh_tunnel::default_known_hosts_with_config_dir(config_dir.as_deref())
+  else {
+    return Err(crate::services::connection_service::KNOWN_HOSTS_NO_HOME.to_string());
+  };
+  ssh_tunnel::probe_and_trust_host_key(&host, port, &expected_fingerprint, &known_hosts)
+    .await
+    .map_err(|error| error.to_string())
+}
+
+/// 从用户经原生文件面板选中的已有 `known_hosts` 导入合法公钥行到当前渠道的 `known_hosts`（M3-4）。
+#[tauri::command]
+pub async fn import_known_hosts(
+  source_path: String,
+  app_handle: AppHandle,
+) -> Result<usize, String> {
+  let source = std::path::PathBuf::from(&source_path);
+  crate::services::path_guard::refuse_reserved_path_with_app(&source, Some(&app_handle))?;
+  let config_dir = {
+    use tauri::Manager;
+    app_handle.path().app_config_dir().ok()
+  };
+  let Some(dest) = ssh_tunnel::default_known_hosts_with_config_dir(config_dir.as_deref()) else {
+    return Err(crate::services::connection_service::KNOWN_HOSTS_NO_HOME.to_string());
+  };
+  tokio::task::spawn_blocking(move || ssh_tunnel::import_known_hosts_file(&source, &dest))
+    .await
+    .map_err(|error| format!("{SERVICE_STATE_UNAVAILABLE}: {error}"))?
 }

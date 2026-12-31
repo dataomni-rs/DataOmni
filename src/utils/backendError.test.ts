@@ -4,7 +4,12 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { zh } from '../i18n/zh';
 import { translateNow } from '../stores/languageStore';
-import { isSessionPasswordRequired, parseBackendError, translateBackendMessage } from './backendError';
+import {
+  isSessionPasswordRequired,
+  parseBackendError,
+  parseSshHostKeyUnknown,
+  translateBackendMessage
+} from './backendError';
 
 
 describe('backendError', () => {
@@ -26,6 +31,13 @@ describe('backendError', () => {
       'DATAOMNI_SSH_HOST_KEY_CHANGED: SHA256:aaa → SHA256:bbb'
     );
     expect(parsed?.detail).toBe('SHA256:aaa → SHA256:bbb');
+  });
+
+  it('只对首连未知主机提取指纹，主机密钥变更绝不返回可信任指纹', () => {
+    expect(parseSshHostKeyUnknown('DATAOMNI_SSH_HOST_KEY_UNKNOWN: SHA256:abc123')).toBe('SHA256:abc123');
+    expect(parseSshHostKeyUnknown(new Error('DATAOMNI_SSH_HOST_KEY_UNKNOWN: SHA256:xyz'))).toBe('SHA256:xyz');
+    expect(parseSshHostKeyUnknown('DATAOMNI_SSH_HOST_KEY_CHANGED: SHA256:old → SHA256:new')).toBeNull();
+    expect(parseSshHostKeyUnknown('DATAOMNI_SSH_AUTH_REJECTED')).toBeNull();
   });
 
   it('未保存密码的连接要会话口令：说成一句话，不印码', () => {

@@ -38,6 +38,8 @@ import {
   diagnosisPassed
 } from '../utils/connectionDiagnosis';
 import { describeError } from '../utils/describeError';
+import { parseSshHostKeyUnknown } from '../utils/backendError';
+import { loadInstallChannel, type InstallChannel } from '../utils/updateCheck';
 import {
   ensureSandboxDirectoryAccess,
   parseSandboxAccessRequired,
@@ -412,6 +414,24 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
   const selectedPreset = serverPresetOf(formData);
 
   const [sandboxAccessRequest, setSandboxAccessRequest] = useState<SandboxAccessRequest | null>(null);
+  const [unknownSshFingerprint, setUnknownSshFingerprint] = useState<string | null>(null);
+  const [trustingSshHost, setTrustingSshHost] = useState(false);
+  const [knownHostsImportNote, setKnownHostsImportNote] = useState<string | null>(null);
+  const [installChannel, setInstallChannel] = useState<InstallChannel>('standalone');
+
+  useEffect(() => {
+    let cancelled = false;
+    loadInstallChannel()
+      .then((value) => {
+        if (!cancelled) {
+          setInstallChannel(value);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // 选择数据库文件。选完直接写回路径框，用户仍可手改。
   const handleBrowseDatabaseFile = async () => {
@@ -525,6 +545,7 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
     setDiagnosis(null);
     setDiagnosisError(null);
     setSandboxAccessRequest(null);
+    setUnknownSshFingerprint(null);
 
     setPendingAction('test');
     try {
@@ -534,9 +555,52 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
       if (request) {
         setSandboxAccessRequest(request);
       }
+      const sshFingerprint = parseSshHostKeyUnknown(cause);
+      if (sshFingerprint) {
+        setUnknownSshFingerprint(sshFingerprint);
+      }
       // 错误已在store中处理
     } finally {
       setPendingAction(null);
+    }
+  };
+
+  const handleTrustSshHost = async () => {
+    const ssh = submittableConfig().ssh_tunnel;
+    if (!unknownSshFingerprint || !ssh?.host) {
+      return;
+    }
+    setTrustingSshHost(true);
+    try {
+      await invoke('trust_ssh_host_key', {
+        host: ssh.host,
+        port: ssh.port || 22,
+        expectedFingerprint: unknownSshFingerprint,
+      });
+      setUnknownSshFingerprint(null);
+      await handleTestConnection();
+    } catch (cause) {
+      setKnownHostsImportNote(describeError(cause));
+    } finally {
+      setTrustingSshHost(false);
+    }
+  };
+
+  const handleImportKnownHosts = async () => {
+    setKnownHostsImportNote(null);
+    const selected = await open({ multiple: false, directory: false });
+    if (typeof selected !== 'string') {
+      return;
+    }
+    try {
+      const count = await invoke<number>('import_known_hosts', { sourcePath: selected });
+      setKnownHostsImportNote(
+        count > 0
+          ? t('sshTunnel.importedKnownHosts', { count })
+          : t('sshTunnel.importedKnownHostsNone'),
+      );
+    } catch (cause) {
+      setKnownHostsImportNote(describeError(cause));
     }
   };
 
@@ -1511,7 +1575,23 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
                           </p>
                         )}
 
-                        <p className="text-xs text-fg-muted">{t('sshTunnel.hostKeyHint')}</p>
+                        <p className="text-xs text-fg-muted">
+                          {t(installChannel === 'macAppStore' ? 'sshTunnel.sandboxKnownHostsHint' : 'sshTunnel.hostKeyHint')}
+                        </p>
+                        {installChannel === 'macAppStore' && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void handleImportKnownHosts()}
+                              className="rounded-control border border-line-strong bg-surface px-2.5 py-1 text-xs text-fg hover:bg-surface-hover"
+                            >
+                              {t('sshTunnel.importKnownHosts')}
+                            </button>
+                            {knownHostsImportNote && (
+                              <span className="text-xs text-fg-muted">{knownHostsImportNote}</span>
+                            )}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1792,6 +1872,28 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
                   >
                     {t('sandbox.reauthorize')}
                   </button>
+                )}
+                {!testSucceeded && unknownSshFingerprint && formData.ssh_tunnel?.host && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleTrustSshHost()}
+                      disabled={isLoading || trustingSshHost}
+                      className="rounded-control border border-danger-line bg-surface px-2.5 py-1 text-xs font-medium text-fg hover:bg-surface-hover disabled:opacity-50"
+                    >
+                      {trustingSshHost ? t('sshTunnel.trustingHost') : t('sshTunnel.trustHostButton')}
+                    </button>
+                    {installChannel === 'macAppStore' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleImportKnownHosts()}
+                        disabled={isLoading || trustingSshHost}
+                        className="rounded-control border border-danger-line bg-surface px-2.5 py-1 text-xs text-fg hover:bg-surface-hover disabled:opacity-50"
+                      >
+                        {t('sshTunnel.importKnownHosts')}
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             </div>

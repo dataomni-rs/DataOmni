@@ -9,7 +9,11 @@ import { useSessionManager } from '../utils/stateSync';
 import { recordConnectionUse } from '../utils/connectionRecency';
 import { withTimeout } from '../utils/withTimeout';
 import { describeError } from '../utils/describeError';
-import { isCredentialMissing, isSessionPasswordRequired } from '../utils/backendError';
+import {
+  isCredentialMissing,
+  isSessionPasswordRequired,
+  parseSshHostKeyUnknown
+} from '../utils/backendError';
 import {
   ensureSandboxDirectoryAccess,
   parseSandboxAccessRequired,
@@ -50,6 +54,12 @@ const CONNECT_TIMEOUT_MS = 15_000;
  */
 export type ConnectResult = 'connected' | 'password-required' | 'failed';
 
+export interface SshTrustRequest {
+  host: string;
+  port: number;
+  fingerprint: string;
+}
+
 export interface ProfileConnector {
   connect: (profile: ConnectionProfile) => Promise<ConnectResult>;
   /** 选一个 SQLite 或 DuckDB 文件并直接打开；已有指向同一文件的配置时复用它 */
@@ -61,6 +71,10 @@ export interface ProfileConnector {
   sandboxAccessRequest: SandboxAccessRequest | null;
   /** 一键弹出系统授权面板并自动重试上一次连接 */
   reauthorizeAndReconnect: () => Promise<void>;
+  /** 首次连接未知 SSH 跳板机时的受控信任请求 */
+  sshTrustRequest: SshTrustRequest | null;
+  /** 二次握手核验指纹一致后写入 known_hosts 并重连 */
+  trustSshHostAndReconnect: () => Promise<void>;
   clearError: () => void;
 }
 
@@ -74,6 +88,10 @@ export function useProfileConnector(): ProfileConnector {
     profile: ConnectionProfile;
     request: SandboxAccessRequest;
   } | null>(null);
+  const [sshTrustRetry, setSshTrustRetry] = useState<{
+    profile: ConnectionProfile;
+    request: SshTrustRequest;
+  } | null>(null);
   const activeAttemptRef = useRef(0);
   // 侧边栏、欢迎页、⌘K 各有一份 connector：从别处连上了，这一份上次失败的提示也就过时了
   const connectedProfileId = useAppStore((state) => (
@@ -83,6 +101,7 @@ export function useProfileConnector(): ProfileConnector {
     if (connectedProfileId) {
       setError(null);
       setSandboxRetry(null);
+      setSshTrustRetry(null);
     }
   }, [connectedProfileId]);
 
@@ -90,6 +109,7 @@ export function useProfileConnector(): ProfileConnector {
     const attempt = ++activeAttemptRef.current;
     setError(null);
     setSandboxRetry(null);
+    setSshTrustRetry(null);
     setConnectingProfileId(profile.id);
 
     try {
@@ -134,6 +154,17 @@ export function useProfileConnector(): ProfileConnector {
       const sandboxRequest = parseSandboxAccessRequired(cause);
       if (sandboxRequest) {
         setSandboxRetry({ profile, request: sandboxRequest });
+      }
+      const sshFingerprint = parseSshHostKeyUnknown(cause);
+      if (sshFingerprint && profile.ssh_tunnel?.host) {
+        setSshTrustRetry({
+          profile,
+          request: {
+            host: profile.ssh_tunnel.host,
+            port: profile.ssh_tunnel.port || 22,
+            fingerprint: sshFingerprint,
+          },
+        });
       }
       setError(message || t('error.connectFailed'));
       return 'failed';
@@ -225,6 +256,24 @@ export function useProfileConnector(): ProfileConnector {
     }
   }, [connect, sandboxRetry]);
 
+  const trustSshHostAndReconnect = useCallback(async () => {
+    if (!sshTrustRetry) {
+      return;
+    }
+    const { profile, request } = sshTrustRetry;
+    try {
+      await invoke('trust_ssh_host_key', {
+        host: request.host,
+        port: request.port,
+        expectedFingerprint: request.fingerprint,
+      });
+      setSshTrustRetry(null);
+      await connect(profile);
+    } catch (cause) {
+      setError(describeError(cause));
+    }
+  }, [connect, sshTrustRetry]);
+
   return {
     connect,
     openDatabaseFile,
@@ -232,9 +281,12 @@ export function useProfileConnector(): ProfileConnector {
     error,
     sandboxAccessRequest: sandboxRetry?.request ?? null,
     reauthorizeAndReconnect,
+    sshTrustRequest: sshTrustRetry?.request ?? null,
+    trustSshHostAndReconnect,
     clearError: useCallback(() => {
       setError(null);
       setSandboxRetry(null);
+      setSshTrustRetry(null);
     }, [])
   };
 }

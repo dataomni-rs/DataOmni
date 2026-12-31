@@ -105,6 +105,8 @@ pub fn configure_builder() -> tauri::Builder<tauri::Wry> {
       register_sandbox_bookmark,
       has_sandbox_bookmark,
       close_ssh_tunnel,
+      trust_ssh_host_key,
+      import_known_hosts,
       sql_server_select,
       close_sql_server,
       oracle_select,

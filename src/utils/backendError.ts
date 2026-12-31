@@ -24,6 +24,7 @@ const MESSAGES: Readonly<Record<string, TranslationKey>> = {
   DATAOMNI_KNOWN_HOSTS_NO_HOME: 'error.backend.knownHostsNoHome',
   DATAOMNI_SSH_HOST_KEY_CHANGED: 'error.backend.sshHostKeyChanged',
   DATAOMNI_SSH_HOST_KEY_UNKNOWN: 'error.backend.sshHostKeyUnknown',
+  DATAOMNI_SSH_HOST_KEY_MISMATCH: 'error.backend.sshHostKeyMismatch',
   DATAOMNI_SSH_PRIVATE_KEY_UNREADABLE: 'error.backend.sshPrivateKeyUnreadable',
   DATAOMNI_SSH_PRIVATE_KEY_LOCKED: 'error.backend.sshPrivateKeyLocked',
   DATAOMNI_SSH_PRIVATE_KEY_PASSPHRASE: 'error.backend.sshPrivateKeyPassphrase',
@@ -259,6 +260,20 @@ export function isSessionPasswordRequired(cause: unknown): boolean {
 export function isCredentialMissing(cause: unknown): boolean {
   const raw = cause instanceof Error ? cause.message : String(cause);
   return raw.trim().startsWith('DATAOMNI_CREDENTIAL_MISSING');
+}
+
+/**
+ * 仅识别首次连接未知主机错误（`DATAOMNI_SSH_HOST_KEY_UNKNOWN: SHA256:...`），返回对端指纹；
+ * 主机密钥变更（`DATAOMNI_SSH_HOST_KEY_CHANGED`）绝不匹配，防止误提供一键信任。
+ */
+export function parseSshHostKeyUnknown(cause: unknown): string | null {
+  const raw = (cause instanceof Error ? cause.message : String(cause)).trim();
+  const prefix = 'DATAOMNI_SSH_HOST_KEY_UNKNOWN:';
+  if (!raw.startsWith(prefix)) {
+    return null;
+  }
+  const fingerprint = raw.slice(prefix.length).trim();
+  return fingerprint || null;
 }
 
 /**

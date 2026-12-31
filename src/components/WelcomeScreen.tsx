@@ -45,6 +45,8 @@ export function WelcomeScreen({ onConnect, onEdit }: WelcomeScreenProps) {
     error,
     sandboxAccessRequest,
     reauthorizeAndReconnect,
+    sshTrustRequest,
+    trustSshHostAndReconnect,
     clearError
   } = useProfileConnector();
   const [edition, setEdition] = useState<EditionInfo>({ productName: 'DataOmni', offlineMode: false });
@@ -122,6 +124,15 @@ export function WelcomeScreen({ onConnect, onEdit }: WelcomeScreenProps) {
                   className="rounded-control border border-danger-line bg-surface px-2.5 py-1 text-xs font-medium text-fg hover:bg-surface-hover"
                 >
                   {t('sandbox.reauthorize')}
+                </button>
+              )}
+              {sshTrustRequest && (
+                <button
+                  type="button"
+                  onClick={() => void trustSshHostAndReconnect()}
+                  className="rounded-control border border-danger-line bg-surface px-2.5 py-1 text-xs font-medium text-fg hover:bg-surface-hover"
+                >
+                  {t('sshTunnel.trustHostButton')}
                 </button>
               )}
             </div>

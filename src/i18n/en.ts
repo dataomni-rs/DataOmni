@@ -1496,6 +1496,15 @@ export const en: Translations = {
     "The jump host's host key does not match the one in known_hosts (recorded → received this time): {detail}. Do not connect until you know why — this could be a man-in-the-middle.",
   'error.backend.sshHostKeyUnknown':
     'known_hosts has no entry for this jump host. Its fingerprint is {detail}. Verify it through a trusted channel before adding it to known_hosts.',
+  'error.backend.sshHostKeyMismatch':
+    'The jump host presented a different fingerprint ({detail}) during verification; refused to update known_hosts.',
+  'sshTunnel.trustHostButton': 'Fingerprint verified — trust this host',
+  'sshTunnel.trustingHost': 'Verifying and saving…',
+  'sshTunnel.importKnownHosts': 'Import existing known_hosts…',
+  'sshTunnel.importedKnownHosts': 'Imported {count} host key entries.',
+  'sshTunnel.importedKnownHosts.one': 'Imported {count} host key entry.',
+  'sshTunnel.importedKnownHostsNone': 'No new valid host key entries were found.',
+  'sshTunnel.sandboxKnownHostsHint': 'The Mac App Store sandbox stores known_hosts inside the app container; trust hosts after verifying or import an existing file.',
   'error.backend.sshPrivateKeyUnreadable':
     'The private key could not be read: {detail}. Check the path, the file permissions, and that it is an OpenSSH private key.',
   'error.backend.sshPrivateKeyLocked':

@@ -110,6 +110,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     error: connectError,
     sandboxAccessRequest,
     reauthorizeAndReconnect,
+    sshTrustRequest,
+    trustSshHostAndReconnect,
     clearError: clearConnectError
   } = useProfileConnector();
   const visibleError = connectError ?? connectionError;
@@ -297,6 +299,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         className="rounded-control border border-danger-line bg-surface px-2 py-0.5 text-xs font-medium text-fg hover:bg-surface-hover"
                       >
                         {t('sandbox.reauthorize')}
+                      </button>
+                    )}
+                    {sshTrustRequest && (
+                      <button
+                        type="button"
+                        onClick={() => void trustSshHostAndReconnect()}
+                        className="rounded-control border border-danger-line bg-surface px-2 py-0.5 text-xs font-medium text-fg hover:bg-surface-hover"
+                      >
+                        {t('sshTunnel.trustHostButton')}
                       </button>
                     )}
                   </div>
