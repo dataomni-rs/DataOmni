@@ -93,7 +93,7 @@
 - [-] M3 Mac App Store（MAS）沙盒构建变体（可选上架渠道，前置 `U2` + `M1`，详见 [`rfcs/mac-app-store.md`](rfcs/mac-app-store.md)）
   - [x] M3-0 真机 macOS App Sandbox 前置实验（E1–E5，macOS 27.3 / Build 26C62）与 [`rfcs/mac-app-store.md`](rfcs/mac-app-store.md) 定稿（2026-12-30）：实证 `network.server` 为本机 `127.0.0.1` 转发必需（仅 `network.client` 报 `EPERM`）；原生 `Security.framework` 钥匙串 CRUD 全通、Homebrew CLI 不可见；单文件 Bookmark 在 `sqlx` 默认 `PRAGMA journal_mode=WAL` 下报 `(14)` 且预存 WAL 库连只读都报 `(23)`，拍板「私钥/证书用单文件 Bookmark、SQLite/DuckDB 用父目录 Bookmark」；并排查出单文件 `save()` 目标下 5 处同目录 `.part` 原子写盘必报 `EPERM`（`parent.exists()` 正常、容器 `tmp/` 可写）。
   - [x] M3-1 `mas` Cargo feature、`Entitlements.mas.plist`、`Info.plist`（`ITSAppUsesNonExemptEncryption = false`）、`tauri.mas.conf.json`、`InstallChannel::MacAppStore` 与更新静音 + `scripts/build-mas.sh`（`2ecb88b`，`plutil -lint`、`bash -n`、前端 19/19 + `tsc`/`eslint`、Rust 默认/`mas` `app_commands` 13/13 与 `cargo clippy --no-default-features --features ai,mas --all-targets -- -D warnings` 全绿）
-  - [ ] M3-2 基于既有 `objc2-foundation 0.3.2` 的双层 Security-Scoped Bookmarks 持久化与目录授权闭环（`services/sandbox_bookmarks.rs` + `DATAOMNI_SANDBOX_ACCESS_REQUIRED` 一键重授权）
+  - [x] M3-2 基于既有 `objc2-foundation 0.3.2` 的双层 Security-Scoped Bookmarks 持久化与目录授权闭环（`services/sandbox_bookmarks.rs` + `DATAOMNI_SANDBOX_ACCESS_REQUIRED` 一键重授权）（`8f8a890`，`Cargo.lock` 零新增 crate，默认/`mas` 双特性单测 5/5 + `clippy -D warnings` 及前端 6 文件 40/40 + `tsc`/`eslint`/`catalog`/`dialogUsage` 全绿）
   - [ ] M3-3 沙盒写盘与备份兼容（5 处用户保存目标 `.part` 沙盒适配、DuckDB 选父目录备份、MAS 屏蔽外部 CLI 备份并返回 `DATAOMNI_BACKUP_SANDBOX_UNAVAILABLE`）
   - [ ] M3-4 容器化 SSH `known_hosts`（`<app_config_dir>/known_hosts`）与受控一键指纹校验写入 + 导入已有 `known_hosts`
   - [ ] M3-5 沙盒边界收敛（MAS 去 `/usr/bin/security` 回退、设置页与表单隐藏沙盒不可用的外部 CLI/MCP 入口并清晰说明、`diagnostics` 附渠道）
