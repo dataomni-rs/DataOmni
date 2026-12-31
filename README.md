@@ -632,6 +632,22 @@ bun install
 
 （暂无）
 
+### v1.4.3（2026-12-31）
+
+- **Windows 独立安装包零 `MSVCP140.dll` 启动依赖与 PE 导入表门禁**：
+  - 在 `.cargo/config.toml` 中为 `x86_64-pc-windows-msvc` 启用 `-C target-feature=+crt-static`，主程序 `dataomni.exe` 不再动态依赖外部 `MSVCP140.dll` / `VCRUNTIME140.dll`，在未预装 VC++ 运行库的干净 Windows 10/11 与 WinGet 沙盒中开箱启动；
+  - 新增零依赖 PE32/PE32+ 导入表审计脚本 `scripts/check-windows-pe-imports.ps1` 并接入 CI 与发版安装包冒烟门禁；在 Oracle Instant Client 加载失败报错中补齐 Windows 安装 `Microsoft Visual C++ 2015–2022 Redistributable (x64)` 引导提示；
+  - 将 `src-tauri/tauri.conf.json` 的 `bundle.publisher` 对齐为 `DataOmni`（与 Windows「应用」列表、macOS「关于」面板及 WinGet 清单一致，保持 MSI `UpgradeCode` 不变），并同步更新 WinGet 清单生成脚本（Schema `1.28.0`、`PrivacyUrl` 与 `Microsoft.VCRedist.2015+.x64` 依赖）。
+- **内置一键示例 SQLite 数据库**：
+  - 欢迎页新增「打开示例数据库」入口，幂等生成含 4 张关联表（`customers` / `products` / `orders` / `order_items`）、外键、索引与视图的本地示例 SQLite 库，无需搭建外部数据库即可直接体验表浏览、行编辑、SQL 补全、ER 图与内置 DuckDB 数据画像。
+- **达梦 DM8 ODBC 执行计划（`EXPLAIN FOR`）与兼容库冒烟稳态**：
+  - 可选 `--features odbc` 的达梦 DM8 新增 `EXPLAIN FOR <sql>` 19 列结构化执行计划解析与计划树展示，同步开放只读 CLI / MCP `explain` 支持；
+  - 修复 openGauss 64 位会话线程 PID 在活跃会话面板终止失败的问题，并按服务端真实能力收口 PostgreSQL / openGauss / CockroachDB 兼容库冒烟夹具。
+- **Mac App Store 沙盒变体支持（`mas` feature）、构建脚本修复与扩展接缝**：
+  - 新增可选 `mas` 构建特性，落地双层 Security-Scoped Bookmarks、容器化 SSH `known_hosts`（指纹核验与导入）、沙盒安全写盘与备份兼容，并将 `tauri-plugin-updater` 拆为默认开启的可选 `updater` 特性；
+  - 修复 `src-tauri/build.rs` 错误检查 `CARGO_PRIMARY_PACKAGE` 导致跨平台跳过 `tauri_build` 的回归，改用显式 `library-only` 特性并补齐 `main.rs` 编译门禁与 ACL 清单生成单测；落地进程级最小扩展接缝（`AppIdentity`、`CredentialProvider`、`PolicyGate`、`AuditSink` 与编译期零开销 UI 扩展槽）及 `src-tauri/deny.toml` 依赖许可证白名单；
+  - 升级前端与 Rust 锁文件安全补丁（`js-yaml`、`ws` 等），全量依赖审计零告警。
+
 ### v1.4.2（2026-12-28）
 
 - **Cloudflare R2 全球镜像与双源应用内更新（`dl.dataomni.dev` 优先）**：

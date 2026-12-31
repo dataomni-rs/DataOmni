@@ -955,6 +955,8 @@ mod tests {
 
     // 本地/Fork 构建不强制要求私钥，createUpdaterArtifacts 只在 release.yml 按需叠加
     assert!(config["bundle"].get("createUpdaterArtifacts").is_none());
+    // 发布者统一对齐为 DataOmni，避免 Windows ARP / WinGet / macOS「关于」面板回退小写 dataomni
+    assert_eq!(config["bundle"]["publisher"].as_str(), Some("DataOmni"));
   }
 
   /// `rfcs/auto-update.md` §4.2 篡改反向验证门：
