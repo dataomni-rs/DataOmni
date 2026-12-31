@@ -169,8 +169,11 @@ $header
 
 PackageIdentifier: $id
 PackageVersion: $version
-ReleaseDate: $release_date
 UpgradeBehavior: install
+Dependencies:
+  PackageDependencies:
+  - PackageIdentifier: Microsoft.VCRedist.2015+.x64
+ReleaseDate: $release_date
 Installers:
 - Architecture: x64
   InstallerType: nullsoft
