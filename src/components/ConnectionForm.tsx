@@ -423,7 +423,7 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
     let cancelled = false;
     loadInstallChannel()
       .then((value) => {
-        if (!cancelled) {
+        if (!cancelled && value !== 'standalone') {
           setInstallChannel(value);
         }
       })
@@ -748,6 +748,7 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
               <p className="mt-1 text-xs text-fg-subtle">{t('form.environmentHint')}</p>
             </div>
 
+            {installChannel !== 'macAppStore' && (
             <div>
               <label htmlFor="connection-agent-access" className="block text-sm font-medium text-fg mb-1">
                 {t('form.agentAccess')}
@@ -783,6 +784,7 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
                 </button>
               )}
             </div>
+            )}
 
             {/* 数据库类型 */}
             <div>

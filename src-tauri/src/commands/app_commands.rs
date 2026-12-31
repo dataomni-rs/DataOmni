@@ -58,6 +58,7 @@ pub struct Diagnostics {
   /// WebView 的版本：WKWebView、WebView2、WebKitGTK。界面上的怪事多半跟它走
   pub webview_version: Option<String>,
   pub ai: bool,
+  pub install_channel: InstallChannel,
   pub log_file: Option<String>,
 }
 
@@ -73,6 +74,7 @@ pub fn diagnostics(app: AppHandle) -> Diagnostics {
     arch: std::env::consts::ARCH,
     webview_version: tauri::webview_version().ok(),
     ai: cfg!(feature = "ai"),
+    install_channel: install_channel(),
     log_file: log_file(&app).map(|path| path.display().to_string()),
   }
 }
