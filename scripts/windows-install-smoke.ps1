@@ -48,6 +48,16 @@ function Test-Launch([string]$installDir, [string]$label) {
   $exe = Find-AppExe $installDir
   Check ($null -ne $exe) "${label}：$installDir 里有主程序"
   if ($null -eq $exe) { return }
+  # GitHub windows-latest 预装了完整 VS 与 VC++ 运行库，启动测试本身抓不到缺 MSVCP140.dll；
+  # 这里直接静态核验主程序 PE 导入表，确保独立安装包在干净 Win10/11 与 WinGet 沙盒上零 VC++ 依赖启动
+  $peAuditOk = $true
+  try {
+    & (Join-Path $PSScriptRoot 'check-windows-pe-imports.ps1') -Path $exe.FullName
+  } catch {
+    Write-Host $_.Exception.Message
+    $peAuditOk = $false
+  }
+  Check $peAuditOk "${label}：主程序 PE 导入表不依赖外部 VC++ 运行库（无 MSVCP140 / VCRUNTIME140）"
   Check (Test-Path (Join-Path $installDir 'instantclient\oci.dll')) "${label}：随包带着 Instant Client"
   $log = Join-Path $env:LOCALAPPDATA 'com.dataomni.app\logs\dataomni.log'
   Remove-Item $log -ErrorAction SilentlyContinue

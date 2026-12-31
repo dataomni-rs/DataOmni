@@ -569,4 +569,43 @@ except ValueError:
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it('Windows MSVC 启用静态 CRT（+crt-static）并在 CI 与安装冒烟中强制执行 PE 导入表门禁', () => {
+    const cargoConfig = readFileSync('.cargo/config.toml', 'utf8');
+    expect(cargoConfig).toContain('[target.x86_64-pc-windows-msvc]');
+    expect(cargoConfig).toMatch(/rustflags\s*=\s*\[\s*"-C"\s*,\s*"target-feature=\+crt-static"\s*\]/);
+
+    // 改 .cargo/config.toml、PE 门禁脚本与 Windows 安装冒烟脚本都必须触发 app_changed
+    expect(evaluateCiScopes(['.cargo/config.toml'])).toEqual({
+      appChanged: true,
+      siteChanged: false,
+    });
+    expect(evaluateCiScopes(['scripts/check-windows-pe-imports.ps1'])).toEqual({
+      appChanged: true,
+      siteChanged: false,
+    });
+    expect(evaluateCiScopes(['scripts/windows-install-smoke.ps1'])).toEqual({
+      appChanged: true,
+      siteChanged: false,
+    });
+
+    const peAuditScript = readFileSync('scripts/check-windows-pe-imports.ps1', 'utf8');
+    expect(peAuditScript).toContain('msvcp\\d+');
+    expect(peAuditScript).toContain('vcruntime\\d+');
+    expect(peAuditScript).toContain('concrt\\d+');
+    expect(peAuditScript).toContain('ucrtbased');
+    expect(peAuditScript).toContain('DataDirectory[1]');
+    expect(peAuditScript).toContain('DataDirectory[13]');
+    expect(peAuditScript).toContain('function Invoke-SelfTest');
+    expect(peAuditScript).toContain('MSVCP140.dll');
+    expect(peAuditScript).toContain('VCRUNTIME140.dll');
+
+    const ciYaml = readFileSync('.github/workflows/ci.yml', 'utf8');
+    expect(ciYaml).toContain('./scripts/check-windows-pe-imports.ps1 -SelfTest');
+    expect(ciYaml).toContain('./scripts/check-windows-pe-imports.ps1 -Path $testExe');
+
+    const smokeScript = readFileSync('scripts/windows-install-smoke.ps1', 'utf8');
+    expect(smokeScript).toContain("Join-Path $PSScriptRoot 'check-windows-pe-imports.ps1'");
+    expect(smokeScript).toContain('-Path $exe.FullName');
+  });
 });

@@ -65,7 +65,7 @@ bun tauri build --no-bundle
 src-tauri/target/release/dataomni.exe
 ```
 
-该文件不是安装包。运行它的机器仍需满足 Tauri 所需的 WebView2 Runtime 条件。
+该文件不是安装包。运行它的机器仍需满足 Tauri 所需的 WebView2 Runtime 条件；仓库根目录的 `.cargo/config.toml` 已为 `x86_64-pc-windows-msvc` 启用 `-C target-feature=+crt-static`（`/MT`），主程序及内置 DuckDB/SQLite 不依赖外部 `MSVCP140.dll` / `VCRUNTIME140.dll`（可使用 `pwsh -NoProfile -File scripts/check-windows-pe-imports.ps1 -Path src-tauri/target/release/dataomni.exe` 静态复核 PE 导入表）。只有随包分发的 Oracle Instant Client 在首次连接 Oracle 时延迟加载且依赖系统 Microsoft Visual C++ 2015–2022 Redistributable (x64)。
 ## 生成 Windows 安装包
 ### 完整构建
 执行：
