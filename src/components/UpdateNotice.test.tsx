@@ -202,4 +202,30 @@ describe('UpdateNotice', () => {
     expect(findButton('立即重启完成更新')).toBeUndefined();
     expect(invokeMock).not.toHaveBeenCalledWith('install_app_update');
   });
+
+  it('Mac App Store 渠道完全跳过更新检查与横幅展示，即使本地留有旧版缓存', async () => {
+    localStorage.setItem(
+      'dataomni.update-check',
+      JSON.stringify({
+        enabled: true,
+        lastCheckedAt: null,
+        latestVersion: '9.9.9',
+        dismissedVersion: null,
+      }),
+    );
+
+    invokeMock.mockImplementation((command: string) => {
+      if (command === 'install_channel') return Promise.resolve('macAppStore');
+      return Promise.resolve('9.9.9');
+    });
+
+    await act(async () => {
+      root.render(<UpdateNotice />);
+    });
+
+    expect(invokeMock).toHaveBeenCalledWith('install_channel');
+    expect(invokeMock).not.toHaveBeenCalledWith('latest_release');
+    expect(invokeMock).not.toHaveBeenCalledWith('check_app_update');
+    expect(container.textContent).toBe('');
+  });
 });

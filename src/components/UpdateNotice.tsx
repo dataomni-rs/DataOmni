@@ -10,6 +10,7 @@ import { isImeKeyEvent } from '../utils/shortcuts';
 import {
   BREW_UPGRADE_COMMAND,
   isNewerVersion,
+  loadInstallChannel,
   loadUpdateCheck,
   noticeVersion,
   saveUpdateCheck,
@@ -59,6 +60,10 @@ export function UpdateNotice({ onBeforeRestart }: UpdateNoticeProps = {}) {
           return;
         }
       }
+      const detected = await loadInstallChannel();
+      if (cancelled || detected === 'macAppStore') {
+        return;
+      }
       let state = loadUpdateCheck();
       const current = await getVersion();
       if (!cancelled) {
@@ -76,16 +81,6 @@ export function UpdateNotice({ onBeforeRestart }: UpdateNoticeProps = {}) {
       }
       const nextNotice = noticeVersion(state, current);
       if (nextNotice && !cancelled) {
-        let detected: InstallChannel = 'standalone';
-        try {
-          const raw = await invoke<string>('install_channel');
-          if (raw === 'homebrew' || raw === 'systemPackage' || raw === 'standalone') {
-            detected = raw;
-          }
-        } catch {
-          detected = 'standalone';
-        }
-
         let signedUpdate: AvailableAppUpdate | null = null;
         if (detected === 'standalone') {
           try {

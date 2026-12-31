@@ -5,7 +5,12 @@ import type { EditionInfo } from '../enterprise/slot';
 import { useLanguageStore } from '../stores/languageStore';
 import { describeError } from '../utils/describeError';
 import { diagnosticsReport, loadDiagnostics, type Diagnostics } from '../utils/diagnostics';
-import { loadUpdateCheck, saveUpdateCheck } from '../utils/updateCheck';
+import {
+  loadInstallChannel,
+  loadUpdateCheck,
+  saveUpdateCheck,
+  type InstallChannel,
+} from '../utils/updateCheck';
 
 const BUTTON_CLASS =
   'rounded-control border border-line-strong bg-surface px-2.5 py-1 text-sm text-fg hover:bg-surface-hover disabled:opacity-50';
@@ -19,6 +24,7 @@ export function AboutSection() {
   const t = useLanguageStore((state) => state.t);
   const language = useLanguageStore((state) => state.resolved);
   const [info, setInfo] = useState<Diagnostics | null>(null);
+  const [installChannel, setInstallChannel] = useState<InstallChannel>('standalone');
   const [edition, setEdition] = useState<EditionInfo>({ productName: 'DataOmni', offlineMode: false });
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -29,6 +35,9 @@ export function AboutSection() {
     loadDiagnostics()
       .then((value) => !cancelled && setInfo(value))
       .catch((caught) => !cancelled && setError(describeError(caught)));
+    loadInstallChannel()
+      .then((value) => !cancelled && setInstallChannel(value))
+      .catch(() => {});
     if (uiExtensionSlot.enabled) {
       uiExtensionSlot
         .loadEditionInfo()
@@ -69,7 +78,7 @@ export function AboutSection() {
       <p className="mt-3 px-2 text-sm text-fg">
         {info ? `${edition.productName} ${info.app_version}` : edition.productName}
       </p>
-      {!edition.offlineMode && (
+      {!edition.offlineMode && installChannel !== 'macAppStore' && (
         <label className="mt-2 flex items-center justify-between gap-3 rounded-control px-2 py-1.5 hover:bg-surface-hover">
           <span className="min-w-0">
             <span className="block text-sm text-fg">{t('settings.about.checkUpdates')}</span>

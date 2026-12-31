@@ -30,6 +30,9 @@ ai = []
 oracle = ["dep:oracle"]
 # ODBC 可选驱动（当前承接达梦 DM8，BYO 官方 libdodbc/dodbc，不随包分发闭源库，默认关闭；TODOs DC5 / M1）
 odbc = ["dep:odbc-api"]
+# Mac App Store 沙盒变体（配合 `--no-default-features --features ai,mas` 构建）：
+# 禁用应用内外部更新、启用 Security-Scoped Bookmarks 与容器化 SSH known_hosts（rfcs/mac-app-store.md）
+mas = []
 
 [[test]]
 name = "oracle_smoke"

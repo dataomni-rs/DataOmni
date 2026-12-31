@@ -41,12 +41,13 @@ pub fn configure_builder() -> tauri::Builder<tauri::Wry> {
     .plugin(tauri_plugin_window_state::Builder::default().build())
     .plugin(tauri_plugin_dialog::init());
   // 应用内签名更新（只由后端窄命令按渠道受控调用，不在 capabilities 向前端暴露 `updater:*`；
-  // 企业离线发行版通过 `AppIdentity.allow_public_update_check = false` 物理不加载该插件）
-  let builder = if services::app_identity::app_identity().allow_public_update_check {
-    builder.plugin(tauri_plugin_updater::Builder::new().build())
-  } else {
-    builder
-  };
+  // Mac App Store 沙盒变体与企业离线发行版物理不加载该插件）
+  let builder =
+    if !cfg!(feature = "mas") && services::app_identity::app_identity().allow_public_update_check {
+      builder.plugin(tauri_plugin_updater::Builder::new().build())
+    } else {
+      builder
+    };
   builder
     .manage(commands::app_commands::AppUpdateState::default())
     .manage(ConnectionServiceState::default())
