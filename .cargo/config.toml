@@ -1,0 +1,6 @@
+# Windows MSVC 独立安装包与无头 CLI 静态链接 MSVC C/C++ 运行库（/MT）：
+# 消除 libduckdb-sys 等 C++ 依赖对 MSVCP140.dll 的动态导入，避免干净 Windows 10/11
+# 及 WinGet 沙盒（--skip-dependencies）启动即报 0xC0000135（STATUS_DLL_NOT_FOUND）。
+# 随包附带的 Oracle Instant Client 仅在首次连接 Oracle 时延迟加载，不受此配置影响。
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

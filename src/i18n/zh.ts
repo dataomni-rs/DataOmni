@@ -1424,7 +1424,7 @@ export const zh = {
   'error.backend.csvClickHouseNoTransaction': 'ClickHouse 没有通用事务，不支持单事务原子回滚，请使用分批追加导入。',
   'error.backend.duckdbFileLocked': '这个 DuckDB 文件正被另一个程序打开着：{detail}。DuckDB 同一时间只允许一个进程打开它（只读也不行），先在那边关掉，或者断开另一个窗口里的这条连接。',
   'error.backend.oracleClientMissing': '找不到 Oracle Instant Client（找过的目录：{detail}）。安装包里应当带着它；从源码运行时先执行 scripts/fetch-oracle-client.sh，或设 DATAOMNI_ORACLE_CLIENT_DIR 指向一份 Instant Client。',
-  'error.backend.oracleClientLoadFailed': 'Oracle Instant Client 加载失败：{detail}。Linux 上多半是缺系统库 libaio（Ubuntu 24.04 起叫 libaio1t64）。',
+  'error.backend.oracleClientLoadFailed': 'Oracle Instant Client 加载失败：{detail}。Linux 上多半是缺系统库 libaio（Ubuntu 24.04 起叫 libaio1t64）；Windows 上通常是缺少 Microsoft Visual C++ 2015–2022 Redistributable (x64)。',
   'error.backend.oracleTlsWalletInvalid': 'Oracle TCPS / Wallet 配置无效：{detail}',
   'form.oracleWalletTitle': 'Oracle TCPS / Wallet 配置',
   'form.oracleWalletDir': 'Wallet 目录路径（可选，mTLS 必填）',

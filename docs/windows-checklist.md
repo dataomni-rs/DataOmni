@@ -88,7 +88,7 @@ macOS 与 Linux 上验过的功能逻辑不必在这里逐项重来，这份只�
 
 | # | 操作 | 期望 |
 |---|---|---|
-| 7.1 | 在**干净**的虚拟机（没装过 VS / VC++ 运行库）上连 Oracle | 记下结果。Instant Client 依赖 VC++ 2017+ 运行库，缺的话会报加载失败——那就要在安装包里带上或在提示里说明 |
+| 7.1 | 在**干净**的虚拟机（没装过 VS / VC++ 运行库）上启动应用并连 Oracle | 主程序应能正常启动（`.cargo/config.toml` 已为 `x86_64-pc-windows-msvc` 启用 `+crt-static`，主程序不依赖 `MSVCP140.dll`）；随包的 Oracle Instant Client（`oci.dll` 等）仍依赖 `VCRUNTIME140.dll`，缺 VC++ 2015–2022 运行库时首次连接 Oracle 应报加载失败并给出安装提示，其余 10 类数据库不受影响 |
 | 7.2 | 装好 VC++ 运行库再连 | 能连、能查、能看表结构 |
 | 7.3 | 卸载 | `C:\Program Files\DataOmni\instantclient` 一起删掉，不留空目录 |
 

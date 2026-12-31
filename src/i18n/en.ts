@@ -1397,7 +1397,7 @@ export const en: Translations = {
   'error.backend.csvClickHouseNoTransaction': 'ClickHouse has no general transactions and cannot roll back a single-transaction import; use per-batch append instead.',
   'error.backend.duckdbFileLocked': 'This DuckDB file is open in another program: {detail}. DuckDB lets only one process open a file at a time (read-only included) — close it there, or disconnect this connection in the other window.',
   'error.backend.oracleClientMissing': 'Oracle Instant Client was not found (looked in: {detail}). The installer should include it; when running from source, run scripts/fetch-oracle-client.sh first, or point DATAOMNI_ORACLE_CLIENT_DIR at an Instant Client directory.',
-  'error.backend.oracleClientLoadFailed': 'Oracle Instant Client failed to load: {detail}. On Linux this is usually the missing system library libaio (called libaio1t64 from Ubuntu 24.04).',
+  'error.backend.oracleClientLoadFailed': 'Oracle Instant Client failed to load: {detail}. On Linux this is usually the missing system library libaio (called libaio1t64 from Ubuntu 24.04); on Windows this is usually the missing Microsoft Visual C++ 2015–2022 Redistributable (x64).',
   'error.backend.oracleTlsWalletInvalid': 'Invalid Oracle TCPS / Wallet configuration: {detail}',
   'form.oracleWalletTitle': 'Oracle TCPS / Wallet',
   'form.oracleWalletDir': 'Wallet directory path (optional, required for mTLS)',

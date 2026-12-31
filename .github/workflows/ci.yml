@@ -300,3 +300,24 @@ jobs:
           cargo test --manifest-path src-tauri/Cargo.toml --lib -- max_path long_windows --nocapture 2>&1 | tee test.log
           test "${PIPESTATUS[0]}" -eq 0
           grep -q "test result: ok. 4 passed" test.log
+
+      # 反向验证 PE 导入表门禁并核验本轮编出的 Windows 二进制确实以 +crt-static 链接、不导入 MSVCP140/VCRUNTIME140
+      - name: Audit Windows PE runtime imports
+        shell: pwsh
+        run: |
+          ./scripts/check-windows-pe-imports.ps1 -SelfTest
+          $testExe = cargo test --manifest-path src-tauri/Cargo.toml --lib --no-run --message-format=json |
+            ForEach-Object {
+              $msg = $_ | ConvertFrom-Json -ErrorAction SilentlyContinue
+              if ($msg.reason -eq 'compiler-artifact' -and $msg.target.name -eq 'dataomni_lib' -and $msg.profile.test -eq $true -and $msg.executable) {
+                $msg.executable
+              }
+            } |
+            Select-Object -Last 1
+          if ($LASTEXITCODE -ne 0) {
+            throw "cargo test --no-run failed with exit code $LASTEXITCODE"
+          }
+          if (-not $testExe -or -not (Test-Path -LiteralPath $testExe)) {
+            throw "Failed to locate compiled dataomni_lib test executable"
+          }
+          ./scripts/check-windows-pe-imports.ps1 -Path $testExe

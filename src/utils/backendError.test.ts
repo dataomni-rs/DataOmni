@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { zh } from '../i18n/zh';
+import { en } from '../i18n/en';
 import { translateNow } from '../stores/languageStore';
 import {
   isSessionPasswordRequired,
@@ -233,6 +234,16 @@ describe('驱动原话', () => {
     // 说的是表单上那个选项的原名，照着能找到
     expect(zh['error.backend.mysqlTlsHandshakeRejected']).toContain(`「${zh['form.tls.disabled']}」`);
     expect(zh['error.backend.mysqlTlsHandshakeRejected']).toContain(`「${zh['form.tls.preferred']}」`);
+  });
+
+  it('Oracle Instant Client 加载失败同时给出 Linux libaio 与 Windows VC++ 运行库提示', () => {
+    const raw = 'DPI-1047: Cannot locate a 64-bit Oracle Client library: "The specified module could not be found"';
+    const translated = translateBackendMessage(`DATAOMNI_ORACLE_CLIENT_LOAD_FAILED: ${raw}`);
+    expect(translated).toContain(raw);
+    expect(zh['error.backend.oracleClientLoadFailed']).toContain('libaio1t64');
+    expect(zh['error.backend.oracleClientLoadFailed']).toContain('Microsoft Visual C++ 2015–2022 Redistributable (x64)');
+    expect(en['error.backend.oracleClientLoadFailed']).toContain('libaio1t64');
+    expect(en['error.backend.oracleClientLoadFailed']).toContain('Microsoft Visual C++ 2015–2022 Redistributable (x64)');
   });
 
   it('别的驱动原话照旧原样显示', () => {
