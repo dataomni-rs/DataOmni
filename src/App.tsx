@@ -37,6 +37,7 @@ import { AiGraphDesignView } from './components/AiGraphDesignView';
 import { useSettingsStore } from './stores/settingsStore';
 import { aiAvailable } from './utils/aiSettings';
 import { backupSupported, startDatabaseBackup } from './utils/databaseBackup';
+import { loadInstallChannel, type InstallChannel } from './utils/updateCheck';
 import { WelcomeScreen } from './components/WelcomeScreen';
 import { CloseTabPrompt, type CloseTabChoice } from './components/CloseTabPrompt';
 import {
@@ -166,6 +167,20 @@ function App() {
   })));
   // 等待用户在三选一里做决定的标签
   const [pendingCloseTabId, setPendingCloseTabId] = useState<string | null>(null);
+  const [installChannel, setInstallChannel] = useState<InstallChannel>('standalone');
+  useEffect(() => {
+    let cancelled = false;
+    loadInstallChannel()
+      .then((value) => {
+        if (!cancelled) {
+          setInstallChannel(value);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [tabMenu, setTabMenu] = useState<
     { tabId: string; position: { x: number; y: number } } | null
   >(null);
@@ -860,7 +875,7 @@ function App() {
           run: () => setShowActiveSessions(true)
         }]
         : []),
-      ...(activeConnection && backupSupported(activeConnection.config)
+      ...(activeConnection && backupSupported(activeConnection.config, installChannel)
         ? [{
           id: 'action:backup',
           title: t('backup.action'),

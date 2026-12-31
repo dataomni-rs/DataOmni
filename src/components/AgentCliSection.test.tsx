@@ -100,4 +100,23 @@ describe('AgentCliSection', () => {
     expect(container.textContent).not.toContain('SELECT');
     expect(container.textContent).toContain('1 record');
   });
+
+  it('hides external CLI/MCP setup commands on Mac App Store sandbox builds and shows clear guidance', async () => {
+    invokeMock.mockImplementation((command: string) => {
+      if (command === 'install_channel') {
+        return Promise.resolve('macAppStore');
+      }
+      return Promise.resolve(null);
+    });
+
+    await act(async () => {
+      root.render(<AgentCliSection />);
+    });
+
+    expect(invokeMock).not.toHaveBeenCalledWith('agent_cli_info');
+    expect(invokeMock).not.toHaveBeenCalledWith('read_agent_audit_log', expect.anything());
+    expect(container.textContent).not.toContain('claude mcp add');
+    expect(container.textContent).not.toContain('"mcpServers"');
+    expect(container.textContent).toContain('Mac App Store');
+  });
 });

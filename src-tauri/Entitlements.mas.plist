@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Mac App Store 严格沙盒权限（经 macOS 27.3 E1–E5 真机实测确认，详见 rfcs/mac-app-store.md） -->
+  <key>com.apple.security.app-sandbox</key>
+  <true/>
+  <!-- 直连用户配置的数据库服务器与可选 AI 端点 -->
+  <key>com.apple.security.network.client</key>
+  <true/>
+  <!-- 仅绑定本机回环 127.0.0.1:0 供 SSH 端口转发与 openGauss 认证中继（E2 实证必需） -->
+  <key>com.apple.security.network.server</key>
+  <true/>
+  <!-- 读写用户经原生打开/保存面板选中的数据库、脚本、导出与密钥文件 -->
+  <key>com.apple.security.files.user-selected.read-write</key>
+  <true/>
+  <!-- 跨重启恢复 SQLite/DuckDB 目录与 SSH/TLS 单文件的 Security-Scoped Bookmarks -->
+  <key>com.apple.security.files.bookmarks.app-scope</key>
+  <true/>
+</dict>
+</plist>

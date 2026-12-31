@@ -4,6 +4,7 @@ import { save } from '@tauri-apps/plugin-dialog';
 import { Check, Copy, Download, RefreshCw, Terminal } from 'lucide-react';
 import { useLanguageStore } from '../stores/languageStore';
 import { describeError } from '../utils/describeError';
+import { loadInstallChannel, type InstallChannel } from '../utils/updateCheck';
 import {
   buildClaudeCodeCommand,
   buildMcpServersJson,
@@ -42,6 +43,8 @@ interface AgentCliSectionProps {
  */
 export function AgentCliSection({ sectionRef }: AgentCliSectionProps) {
   const t = useLanguageStore((state) => state.t);
+  const language = useLanguageStore((state) => state.resolved);
+  const [installChannel, setInstallChannel] = useState<InstallChannel>('standalone');
   const [info, setInfo] = useState<AgentCliInfo | null>(null);
   const [auditEntries, setAuditEntries] = useState<AgentAuditLogEntry[]>([]);
   const [loadingAudit, setLoadingAudit] = useState(false);
@@ -55,7 +58,7 @@ export function AgentCliSection({ sectionRef }: AgentCliSectionProps) {
     setLoadingAudit(true);
     try {
       const entries = await invoke<AgentAuditLogEntry[]>('read_agent_audit_log', { limit: 200 });
-      setAuditEntries(entries);
+      setAuditEntries(Array.isArray(entries) ? entries : []);
     } catch (caught) {
       setError(describeError(caught));
     } finally {
@@ -65,24 +68,33 @@ export function AgentCliSection({ sectionRef }: AgentCliSectionProps) {
 
   useEffect(() => {
     let cancelled = false;
-    invoke<AgentCliInfo>('agent_cli_info')
-      .then((value) => {
-        if (!cancelled) {
-          setInfo(value);
-        }
-      })
-      .catch((caught) => {
-        if (!cancelled) {
-          setError(describeError(caught));
-        }
-      });
-
     void (async () => {
+      const channel = await loadInstallChannel();
+      if (cancelled) {
+        return;
+      }
+      setInstallChannel(channel);
+      if (channel === 'macAppStore') {
+        return;
+      }
+
+      invoke<AgentCliInfo>('agent_cli_info')
+        .then((value) => {
+          if (!cancelled) {
+            setInfo(value);
+          }
+        })
+        .catch((caught) => {
+          if (!cancelled) {
+            setError(describeError(caught));
+          }
+        });
+
       setLoadingAudit(true);
       try {
         const entries = await invoke<AgentAuditLogEntry[]>('read_agent_audit_log', { limit: 200 });
         if (!cancelled) {
-          setAuditEntries(entries);
+          setAuditEntries(Array.isArray(entries) ? entries : []);
         }
       } catch (caught) {
         if (!cancelled) {
@@ -158,6 +170,24 @@ export function AgentCliSection({ sectionRef }: AgentCliSectionProps) {
         <Terminal size={14} className="text-fg-muted" />
         <h3 className="text-sm font-medium text-fg">{t('settings.agent.title')}</h3>
       </div>
+
+      {installChannel === 'macAppStore' ? (
+        <div className="mt-2 rounded-control border border-line bg-surface-sunken p-3 text-xs leading-relaxed text-fg-muted">
+          <p className="font-medium text-fg">{t('settings.agent.masSandboxTitle')}</p>
+          <p className="mt-1">{t('settings.agent.masSandboxNote')}</p>
+          <button
+            type="button"
+            onClick={() => {
+              invoke('open_project_link', { target: language === 'zh' ? 'websiteZh' : 'website' })
+                .catch((caught) => setError(describeError(caught)));
+            }}
+            className={`mt-2 ${BUTTON_CLASS}`}
+          >
+            {t('settings.agent.masStandaloneCta')}
+          </button>
+        </div>
+      ) : (
+      <>
       <p className="mt-1 text-xs leading-relaxed text-fg-muted">
         {t('settings.agent.description')}
       </p>
@@ -347,6 +377,8 @@ export function AgentCliSection({ sectionRef }: AgentCliSectionProps) {
           )}
         </div>
       </div>
+      </>
+      )}
 
       {error && <p className="mt-2 text-xs text-danger">{error}</p>}
     </div>

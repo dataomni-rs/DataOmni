@@ -21,15 +21,21 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [features]
-default = ["ai", "oracle"]
+default = ["ai", "oracle", "updater"]
 # AI 设计（发往模型服务的请求）。内网 / 信创构建用 `--no-default-features` 关掉：
 # 代码不在二进制里，可以证明不出网。见 rfcs/editions-and-branching.md §6
 ai = []
 # Oracle 驱动（ODPI-C，运行时加载 Instant Client）。官网 DMG / Homebrew / Windows / Linux
 # 正式安装包默认开启；无闭源动态库构建或 Mac App Store 沙盒变体可关闭（TODOs M1）
 oracle = ["dep:oracle"]
+# 应用内签名更新（tauri-plugin-updater）。官网独立安装包默认开启；
+# Mac App Store 沙盒变体与离线/企业构建关闭后物理不编入更新器，亦不链接 macOS OSAKit.framework
+updater = ["dep:tauri-plugin-updater"]
 # ODBC 可选驱动（当前承接达梦 DM8，BYO 官方 libdodbc/dodbc，不随包分发闭源库，默认关闭；TODOs DC5 / M1）
 odbc = ["dep:odbc-api"]
+# Mac App Store 沙盒变体（配合 `--no-default-features --features ai,mas` 构建）：
+# 禁用应用内外部更新、启用 Security-Scoped Bookmarks 与容器化 SSH known_hosts（rfcs/mac-app-store.md）
+mas = ["dep:objc2", "dep:objc2-foundation"]
 
 [[test]]
 name = "oracle_smoke"
@@ -44,7 +50,7 @@ tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 # 关掉默认的 `zip`（Tauri v1 `.msi.zip` 遗留兼容）：Tauri v2 直接验签 `.app.tar.gz` / `.msi` / `-setup.exe`，
 # 不引入带解压漏洞告警的 `zip 4.x`（RUSTSEC-2026-0367 等）
-tauri-plugin-updater = { version = "2", default-features = false, features = ["rustls-tls", "system-proxy"] }
+tauri-plugin-updater = { version = "2", default-features = false, features = ["rustls-tls", "system-proxy"], optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 indexmap = { version = "2", features = ["serde"] }
@@ -141,5 +147,8 @@ windows-sys = { version = "0.60", features = ["Win32_System_Console"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 # 只为认出钥匙串删除被拒的那个码（errSecInvalidOwnerEdit）；keyring 已经依赖同一版本
 security-framework = { version = "3.7", default-features = false }
+# 仅 Mac App Store 沙盒变体（`mas` feature）用于 Security-Scoped Bookmarks，直接复用 Cargo.lock 既有版本
+objc2 = { version = "0.6", optional = true }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSURL", "NSData", "NSString", "NSError", "NSArray"], optional = true }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]

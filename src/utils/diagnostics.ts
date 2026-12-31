@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { InstallChannel } from './updateCheck';
 
 /** 后端 `diagnostics` 命令的回答 */
 export interface Diagnostics {
@@ -7,6 +8,7 @@ export interface Diagnostics {
   arch: string;
   webview_version: string | null;
   ai: boolean;
+  install_channel?: InstallChannel;
   log_file: string | null;
 }
 
@@ -21,11 +23,15 @@ export function loadDiagnostics(): Promise<Diagnostics> {
  * 因为路径里有本机用户名；路径只在界面上显示，「在文件夹中显示」按钮直接定位到它
  */
 export function diagnosticsReport(info: Diagnostics, language: string): string {
-  return [
+  const lines = [
     `DataOmni ${info.app_version}`,
     `OS: ${info.os} (${info.arch})`,
     `WebView: ${info.webview_version ?? 'unknown'}`,
     `AI: ${info.ai ? 'built in' : 'not in this build'}`,
-    `UI language: ${language}`
-  ].join('\n');
+  ];
+  if (info.install_channel) {
+    lines.push(`Channel: ${info.install_channel}`);
+  }
+  lines.push(`UI language: ${language}`);
+  return lines.join('\n');
 }

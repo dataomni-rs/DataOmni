@@ -580,11 +580,13 @@ fn number_text(number: &serde_json::Number) -> String {
 ///
 /// 取消是把整个导出 future 丢掉，之后没有任何代码会再碰到它，所以清理只能挂
 /// 在 Drop 上。一份写到一半的 CSV 和一份完整的 CSV 在文件管理器里长得一模一样。
+#[cfg(test)]
 pub(crate) struct PartFile {
   pub(crate) path: PathBuf,
   pub(crate) armed: bool,
 }
 
+#[cfg(test)]
 impl Drop for PartFile {
   fn drop(&mut self) {
     if self.armed {
@@ -670,9 +672,13 @@ pub async fn export_in_with_masker(
   }
 
   let part_path = part_path_for(path);
-  let mut guard = PartFile { path: part_path.clone(), armed: true };
-  let file = std::fs::File::create(&part_path).map_err(|error| {
-    QueryError::message(format!("{FILE_CREATE_FAILED}: {} · {error}", part_path.display()))
+  let (file, guard) = crate::services::sandbox_write::StreamingExportTarget::open(
+    path,
+    part_path,
+    cfg!(feature = "mas"),
+  )
+  .map_err(|(failed_path, error)| {
+    QueryError::message(format!("{FILE_CREATE_FAILED}: {} · {error}", failed_path.display()))
   })?;
   let mut writer = ExportWriter::begin(BufWriter::new(file), columns, options)?;
 
@@ -708,10 +714,9 @@ pub async fn export_in_with_masker(
   }
 
   let (rows_written, bytes_written) = writer.finish()?;
-  std::fs::rename(&part_path, path).map_err(|error| {
+  guard.commit().map_err(|error| {
     QueryError::message(format!("{FILE_RENAME_FAILED}: {} · {error}", path.display()))
   })?;
-  guard.armed = false;
 
   progress(ExportProgress { rows_written, bytes_written });
   Ok(ExportSummary { rows_written, bytes_written, path: path.to_string_lossy().to_string() })

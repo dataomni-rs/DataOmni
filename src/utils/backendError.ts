@@ -24,6 +24,7 @@ const MESSAGES: Readonly<Record<string, TranslationKey>> = {
   DATAOMNI_KNOWN_HOSTS_NO_HOME: 'error.backend.knownHostsNoHome',
   DATAOMNI_SSH_HOST_KEY_CHANGED: 'error.backend.sshHostKeyChanged',
   DATAOMNI_SSH_HOST_KEY_UNKNOWN: 'error.backend.sshHostKeyUnknown',
+  DATAOMNI_SSH_HOST_KEY_MISMATCH: 'error.backend.sshHostKeyMismatch',
   DATAOMNI_SSH_PRIVATE_KEY_UNREADABLE: 'error.backend.sshPrivateKeyUnreadable',
   DATAOMNI_SSH_PRIVATE_KEY_LOCKED: 'error.backend.sshPrivateKeyLocked',
   DATAOMNI_SSH_PRIVATE_KEY_PASSPHRASE: 'error.backend.sshPrivateKeyPassphrase',
@@ -43,6 +44,7 @@ const MESSAGES: Readonly<Record<string, TranslationKey>> = {
   DATAOMNI_CREDENTIAL_STORE_LOCKED: 'error.backend.credentialStoreLocked',
   DATAOMNI_CREDENTIAL_DELETE_FAILED: 'error.backend.credentialDeleteFailed',
   DATAOMNI_CREDENTIAL_MISSING: 'error.backend.credentialMissing',
+  DATAOMNI_SANDBOX_ACCESS_REQUIRED: 'error.backend.sandboxFileAccessRequired',
   DATAOMNI_AGENT_GRANT_UPGRADE_REQUIRED: 'error.backend.agentGrantUpgradeRequired',
   // 不带前缀：连接流程按这个原串认出「去要口令」（`useProfileConnector`），改名要两头一起改
   SESSION_PASSWORD_REQUIRED: 'connect.passwordRequired',
@@ -58,6 +60,7 @@ const MESSAGES: Readonly<Record<string, TranslationKey>> = {
   DATAOMNI_BACKUP_COCKROACH: 'error.backend.backupCockroach',
   DATAOMNI_BACKUP_TIDB: 'error.backend.backupTidb',
   DATAOMNI_BACKUP_NO_DATABASE: 'error.backend.backupNoDatabase',
+  DATAOMNI_BACKUP_SANDBOX_UNAVAILABLE: 'error.backend.backupSandboxUnavailable',
   DATAOMNI_AI_NOT_IN_BUILD: 'error.backend.aiNotInBuild',
   DATAOMNI_AI_REQUEST_FAILED: 'error.backend.aiRequestFailed',
   DATAOMNI_AI_BAD_RESPONSE: 'error.backend.aiBadResponse',
@@ -260,6 +263,20 @@ export function isCredentialMissing(cause: unknown): boolean {
 }
 
 /**
+ * 仅识别首次连接未知主机错误（`DATAOMNI_SSH_HOST_KEY_UNKNOWN: SHA256:...`），返回对端指纹；
+ * 主机密钥变更（`DATAOMNI_SSH_HOST_KEY_CHANGED`）绝不匹配，防止误提供一键信任。
+ */
+export function parseSshHostKeyUnknown(cause: unknown): string | null {
+  const raw = (cause instanceof Error ? cause.message : String(cause)).trim();
+  const prefix = 'DATAOMNI_SSH_HOST_KEY_UNKNOWN:';
+  if (!raw.startsWith(prefix)) {
+    return null;
+  }
+  const fingerprint = raw.slice(prefix.length).trim();
+  return fingerprint || null;
+}
+
+/**
  * 认出一个后端错误码。认不出就是 `null`，由调用方把原串照原样显示。
  *
  * 只认**整串以码开头**的情况。驱动的错误里也可能出现大写下划线的词，
@@ -301,6 +318,15 @@ export function translateBackendMessage(message: string): string {
       return translateNow('error.driver.saslUnsupported', { detail: message.trim() });
     }
     return message.trim();
+  }
+  if (parsed.key === 'error.backend.sandboxFileAccessRequired') {
+    const scopeMatch = /^\[(directory|file)\]\s*([\s\S]*)$/.exec(parsed.detail);
+    if (scopeMatch) {
+      const targetKey: TranslationKey = scopeMatch[1] === 'directory'
+        ? 'error.backend.sandboxDirectoryAccessRequired'
+        : 'error.backend.sandboxFileAccessRequired';
+      return translateNow(targetKey, { detail: scopeMatch[2].trim() });
+    }
   }
   return translateNow(parsed.key, { detail: parsed.detail });
 }

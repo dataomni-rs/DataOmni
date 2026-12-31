@@ -38,6 +38,15 @@ import {
   diagnosisPassed
 } from '../utils/connectionDiagnosis';
 import { describeError } from '../utils/describeError';
+import { parseSshHostKeyUnknown } from '../utils/backendError';
+import { loadInstallChannel, type InstallChannel } from '../utils/updateCheck';
+import {
+  ensureSandboxDirectoryAccess,
+  parseSandboxAccessRequired,
+  reauthorizeSandboxAccess,
+  registerSandboxBookmark,
+  type SandboxAccessRequest
+} from '../utils/sandboxBookmarks';
 import {
   createDefaultSshTunnel,
   hasStoredSecret,
@@ -404,6 +413,26 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
 
   const selectedPreset = serverPresetOf(formData);
 
+  const [sandboxAccessRequest, setSandboxAccessRequest] = useState<SandboxAccessRequest | null>(null);
+  const [unknownSshFingerprint, setUnknownSshFingerprint] = useState<string | null>(null);
+  const [trustingSshHost, setTrustingSshHost] = useState(false);
+  const [knownHostsImportNote, setKnownHostsImportNote] = useState<string | null>(null);
+  const [installChannel, setInstallChannel] = useState<InstallChannel>('standalone');
+
+  useEffect(() => {
+    let cancelled = false;
+    loadInstallChannel()
+      .then((value) => {
+        if (!cancelled && value !== 'standalone') {
+          setInstallChannel(value);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // 选择数据库文件。选完直接写回路径框，用户仍可手改。
   const handleBrowseDatabaseFile = async () => {
     const type = isFileDatabase(formData.db_type) ? formData.db_type : DatabaseType.SQLite;
@@ -417,6 +446,8 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
     });
 
     if (typeof selected === 'string') {
+      await ensureSandboxDirectoryAccess(selected).catch(() => false);
+      setSandboxAccessRequest(null);
       setFormData(prev => ({
         ...prev,
         database: selected,
@@ -462,7 +493,21 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
   const handleBrowsePrivateKey = async () => {
     const selected = await open({ multiple: false, directory: false });
     if (typeof selected === 'string') {
+      await registerSandboxBookmark(selected, 'file').catch(() => undefined);
+      setSandboxAccessRequest(null);
       updateTunnel({ private_key_path: selected });
+    }
+  };
+
+  // 选 TLS 证书 / 私钥文件，MAS 沙盒下同步登记单文件 Security-Scoped Bookmark
+  const handleBrowseTlsFile = async (
+    field: 'ca_certificate_path' | 'client_certificate_path' | 'client_key_path',
+  ) => {
+    const selected = await open({ multiple: false, directory: false });
+    if (typeof selected === 'string') {
+      await registerSandboxBookmark(selected, 'file').catch(() => undefined);
+      setSandboxAccessRequest(null);
+      setFormData((previous) => ({ ...previous, [field]: selected }));
     }
   };
 
@@ -499,15 +544,76 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
     // 上一次的诊断说的是上一次那组主机端口，留在屏幕上会被当成这次的结论
     setDiagnosis(null);
     setDiagnosisError(null);
+    setSandboxAccessRequest(null);
+    setUnknownSshFingerprint(null);
 
     setPendingAction('test');
     try {
       await testConnection(submittableConfig());
-    } catch {
+    } catch (cause) {
+      const request = parseSandboxAccessRequired(cause);
+      if (request) {
+        setSandboxAccessRequest(request);
+      }
+      const sshFingerprint = parseSshHostKeyUnknown(cause);
+      if (sshFingerprint) {
+        setUnknownSshFingerprint(sshFingerprint);
+      }
       // 错误已在store中处理
     } finally {
       setPendingAction(null);
     }
+  };
+
+  const handleTrustSshHost = async () => {
+    const ssh = submittableConfig().ssh_tunnel;
+    if (!unknownSshFingerprint || !ssh?.host) {
+      return;
+    }
+    setTrustingSshHost(true);
+    try {
+      await invoke('trust_ssh_host_key', {
+        host: ssh.host,
+        port: ssh.port || 22,
+        expectedFingerprint: unknownSshFingerprint,
+      });
+      setUnknownSshFingerprint(null);
+      await handleTestConnection();
+    } catch (cause) {
+      setKnownHostsImportNote(describeError(cause));
+    } finally {
+      setTrustingSshHost(false);
+    }
+  };
+
+  const handleImportKnownHosts = async () => {
+    setKnownHostsImportNote(null);
+    const selected = await open({ multiple: false, directory: false });
+    if (typeof selected !== 'string') {
+      return;
+    }
+    try {
+      const count = await invoke<number>('import_known_hosts', { sourcePath: selected });
+      setKnownHostsImportNote(
+        count > 0
+          ? t('sshTunnel.importedKnownHosts', { count })
+          : t('sshTunnel.importedKnownHostsNone'),
+      );
+    } catch (cause) {
+      setKnownHostsImportNote(describeError(cause));
+    }
+  };
+
+  const handleReauthorizeSandbox = async () => {
+    if (!sandboxAccessRequest) {
+      return;
+    }
+    const granted = await reauthorizeSandboxAccess(sandboxAccessRequest).catch(() => false);
+    if (!granted) {
+      return;
+    }
+    setSandboxAccessRequest(null);
+    await handleTestConnection();
   };
 
   /**
@@ -642,6 +748,7 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
               <p className="mt-1 text-xs text-fg-subtle">{t('form.environmentHint')}</p>
             </div>
 
+            {installChannel !== 'macAppStore' && (
             <div>
               <label htmlFor="connection-agent-access" className="block text-sm font-medium text-fg mb-1">
                 {t('form.agentAccess')}
@@ -677,6 +784,7 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
                 </button>
               )}
             </div>
+            )}
 
             {/* 数据库类型 */}
             <div>
@@ -1469,7 +1577,23 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
                           </p>
                         )}
 
-                        <p className="text-xs text-fg-muted">{t('sshTunnel.hostKeyHint')}</p>
+                        <p className="text-xs text-fg-muted">
+                          {t(installChannel === 'macAppStore' ? 'sshTunnel.sandboxKnownHostsHint' : 'sshTunnel.hostKeyHint')}
+                        </p>
+                        {installChannel === 'macAppStore' && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void handleImportKnownHosts()}
+                              className="rounded-control border border-line-strong bg-surface px-2.5 py-1 text-xs text-fg hover:bg-surface-hover"
+                            >
+                              {t('sshTunnel.importKnownHosts')}
+                            </button>
+                            {knownHostsImportNote && (
+                              <span className="text-xs text-fg-muted">{knownHostsImportNote}</span>
+                            )}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1561,18 +1685,27 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
                           <label htmlFor="ca-certificate" className="block text-sm font-medium text-fg mb-1">
                             {t('form.caPath')}
                           </label>
-                          <input
-                            id="ca-certificate"
-                            type="text"
-                            value={formData.ca_certificate_path ?? ''}
-                            onChange={(event) => setFormData((previous) => ({
-                              ...previous,
-                              ca_certificate_path: event.target.value
-                            }))}
-                            placeholder="/path/to/ca.pem"
-                            className="w-full px-3 py-2 border border-line-strong rounded-control focus:outline-none focus:ring-2 focus:ring-accent"
-                            {...PLAIN_TEXT_INPUT}
-                          />
+                          <div className="flex gap-2">
+                            <input
+                              id="ca-certificate"
+                              type="text"
+                              value={formData.ca_certificate_path ?? ''}
+                              onChange={(event) => setFormData((previous) => ({
+                                ...previous,
+                                ca_certificate_path: event.target.value
+                              }))}
+                              placeholder="/path/to/ca.pem"
+                              className="min-w-0 flex-1 px-3 py-2 border border-line-strong rounded-control focus:outline-none focus:ring-2 focus:ring-accent"
+                              {...PLAIN_TEXT_INPUT}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void handleBrowseTlsFile('ca_certificate_path')}
+                              className="shrink-0 rounded-control border border-line-strong px-3 py-2 text-sm text-fg transition-colors hover:bg-surface-hover"
+                            >
+                              {t('form.choose')}
+                            </button>
+                          </div>
                         </div>
                         {/* MongoDB 的驱动（和 mongosh 的 --tlsCertificateKeyFile）要证书与私钥
                             在同一个 PEM 文件里，所以只有一格；不替用户拼，那要把私钥另写一份 */}
@@ -1581,18 +1714,27 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
                             <label htmlFor="client-certificate" className="block text-sm font-medium text-fg mb-1">
                               {t('form.mongoClientCertPath')}
                             </label>
-                            <input
-                              id="client-certificate"
-                              type="text"
-                              value={formData.client_certificate_path ?? ''}
-                              onChange={(event) => setFormData((previous) => ({
-                                ...previous,
-                                client_certificate_path: event.target.value
-                              }))}
-                              placeholder="/path/to/client.pem"
-                              className="w-full px-3 py-2 border border-line-strong rounded-control focus:outline-none focus:ring-2 focus:ring-accent"
-                              {...PLAIN_TEXT_INPUT}
-                            />
+                            <div className="flex gap-2">
+                              <input
+                                id="client-certificate"
+                                type="text"
+                                value={formData.client_certificate_path ?? ''}
+                                onChange={(event) => setFormData((previous) => ({
+                                  ...previous,
+                                  client_certificate_path: event.target.value
+                                }))}
+                                placeholder="/path/to/client.pem"
+                                className="min-w-0 flex-1 px-3 py-2 border border-line-strong rounded-control focus:outline-none focus:ring-2 focus:ring-accent"
+                                {...PLAIN_TEXT_INPUT}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => void handleBrowseTlsFile('client_certificate_path')}
+                                className="shrink-0 rounded-control border border-line-strong px-3 py-2 text-sm text-fg transition-colors hover:bg-surface-hover"
+                              >
+                                {t('form.choose')}
+                              </button>
+                            </div>
                             <p className="text-xs text-fg-muted mt-1">{t('form.mongoClientCertHint')}</p>
                           </div>
                         )}
@@ -1607,35 +1749,53 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
                           <label htmlFor="client-certificate" className="block text-sm font-medium text-fg mb-1">
                             {t('form.clientCertPath')}
                           </label>
-                          <input
-                            id="client-certificate"
-                            type="text"
-                            value={formData.client_certificate_path ?? ''}
-                            onChange={(event) => setFormData((previous) => ({
-                              ...previous,
-                              client_certificate_path: event.target.value
-                            }))}
-                            placeholder="/path/to/client.crt"
-                            className="w-full px-3 py-2 border border-line-strong rounded-control focus:outline-none focus:ring-2 focus:ring-accent"
-                            {...PLAIN_TEXT_INPUT}
-                          />
+                          <div className="flex gap-2">
+                            <input
+                              id="client-certificate"
+                              type="text"
+                              value={formData.client_certificate_path ?? ''}
+                              onChange={(event) => setFormData((previous) => ({
+                                ...previous,
+                                client_certificate_path: event.target.value
+                              }))}
+                              placeholder="/path/to/client.crt"
+                              className="min-w-0 flex-1 px-3 py-2 border border-line-strong rounded-control focus:outline-none focus:ring-2 focus:ring-accent"
+                              {...PLAIN_TEXT_INPUT}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void handleBrowseTlsFile('client_certificate_path')}
+                              className="shrink-0 rounded-control border border-line-strong px-3 py-2 text-sm text-fg transition-colors hover:bg-surface-hover"
+                            >
+                              {t('form.choose')}
+                            </button>
+                          </div>
                         </div>
                         <div>
                           <label htmlFor="client-key" className="block text-sm font-medium text-fg mb-1">
                             {t('form.clientKeyPath')}
                           </label>
-                          <input
-                            id="client-key"
-                            type="text"
-                            value={formData.client_key_path ?? ''}
-                            onChange={(event) => setFormData((previous) => ({
-                              ...previous,
-                              client_key_path: event.target.value
-                            }))}
-                            placeholder="/path/to/client.key"
-                            className="w-full px-3 py-2 border border-line-strong rounded-control focus:outline-none focus:ring-2 focus:ring-accent"
-                            {...PLAIN_TEXT_INPUT}
-                          />
+                          <div className="flex gap-2">
+                            <input
+                              id="client-key"
+                              type="text"
+                              value={formData.client_key_path ?? ''}
+                              onChange={(event) => setFormData((previous) => ({
+                                ...previous,
+                                client_key_path: event.target.value
+                              }))}
+                              placeholder="/path/to/client.key"
+                              className="min-w-0 flex-1 px-3 py-2 border border-line-strong rounded-control focus:outline-none focus:ring-2 focus:ring-accent"
+                              {...PLAIN_TEXT_INPUT}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void handleBrowseTlsFile('client_key_path')}
+                              className="shrink-0 rounded-control border border-line-strong px-3 py-2 text-sm text-fg transition-colors hover:bg-surface-hover"
+                            >
+                              {t('form.choose')}
+                            </button>
+                          </div>
                         </div>
                         </>
                         )}
@@ -1703,7 +1863,41 @@ export const ConnectionForm: React.FC<ConnectionFormProps> = ({
               {testSucceeded
                 ? <CheckCircle size={15} className="mt-0.5 shrink-0" />
                 : <AlertCircle size={15} className="mt-0.5 shrink-0" />}
-              <span className="min-w-0 flex-1 break-words">{testResult.message}</span>
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <span className="block break-words">{testResult.message}</span>
+                {!testSucceeded && sandboxAccessRequest && (
+                  <button
+                    type="button"
+                    onClick={() => void handleReauthorizeSandbox()}
+                    disabled={isLoading}
+                    className="rounded-control border border-danger-line bg-surface px-2.5 py-1 text-xs font-medium text-fg hover:bg-surface-hover disabled:opacity-50"
+                  >
+                    {t('sandbox.reauthorize')}
+                  </button>
+                )}
+                {!testSucceeded && unknownSshFingerprint && formData.ssh_tunnel?.host && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleTrustSshHost()}
+                      disabled={isLoading || trustingSshHost}
+                      className="rounded-control border border-danger-line bg-surface px-2.5 py-1 text-xs font-medium text-fg hover:bg-surface-hover disabled:opacity-50"
+                    >
+                      {trustingSshHost ? t('sshTunnel.trustingHost') : t('sshTunnel.trustHostButton')}
+                    </button>
+                    {installChannel === 'macAppStore' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleImportKnownHosts()}
+                        disabled={isLoading || trustingSshHost}
+                        className="rounded-control border border-danger-line bg-surface px-2.5 py-1 text-xs text-fg hover:bg-surface-hover disabled:opacity-50"
+                      >
+                        {t('sshTunnel.importKnownHosts')}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 

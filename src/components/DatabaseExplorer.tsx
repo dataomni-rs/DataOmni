@@ -54,6 +54,7 @@ import { SchemaExportDialog } from './SchemaExportDialog';
 import { identifierDialectFor } from '../utils/sqlIdentifiers';
 import { ObjectContextMenu } from './ObjectContextMenu';
 import { startDatabaseBackup } from '../utils/databaseBackup';
+import { loadInstallChannel, type InstallChannel } from '../utils/updateCheck';
 import { qualifiedObjectName, type ObjectMenuAction } from '../utils/objectMenu';
 import {
   CREATES_SCHEMAS,
@@ -206,6 +207,21 @@ export default function DatabaseExplorer({
   const [databaseMenu, setDatabaseMenu] = useState<
     { database: string; position: { x: number; y: number } } | null
   >(null);
+  const [installChannel, setInstallChannel] = useState<InstallChannel>('standalone');
+
+  useEffect(() => {
+    let cancelled = false;
+    loadInstallChannel()
+      .then((value) => {
+        if (!cancelled) {
+          setInstallChannel(value);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   /** 「表」那一组上右键 */
   const [tablesMenu, setTablesMenu] = useState<
     { tables: DatabaseObject[]; position: { x: number; y: number } } | null
@@ -879,7 +895,7 @@ export default function DatabaseExplorer({
         />
       )}
 
-      {databaseMenu && (
+      {databaseMenu && installChannel !== 'macAppStore' && (
         <PopupMenu
           position={databaseMenu.position}
           onDismiss={() => setDatabaseMenu(null)}

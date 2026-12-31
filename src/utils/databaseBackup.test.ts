@@ -1,6 +1,35 @@
-import { describe, expect, it } from 'vitest';
-import { DatabaseType } from '../contracts';
-import { backupName, backupSupported, backupTaskName } from './databaseBackup';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { DatabaseType, type ConnectionProfile } from '../contracts';
+
+const { invokeMock, openMock, saveMock, startTaskMock } = vi.hoisted(() => ({
+  invokeMock: vi.fn(),
+  openMock: vi.fn(),
+  saveMock: vi.fn(),
+  startTaskMock: vi.fn(),
+}));
+
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: (...args: unknown[]) => invokeMock(...args),
+}));
+
+vi.mock('@tauri-apps/plugin-dialog', () => ({
+  open: (...args: unknown[]) => openMock(...args),
+  save: (...args: unknown[]) => saveMock(...args),
+}));
+
+vi.mock('../stores/taskStore', () => ({
+  taskTitleFields: (key: string, params: Record<string, string>) => ({ titleKey: key, titleParams: params }),
+  useTaskStore: { getState: () => ({ start: startTaskMock }) },
+}));
+
+const { backupName, backupSupported, backupTaskName, startDatabaseBackup } = await import('./databaseBackup');
+
+beforeEach(() => {
+  invokeMock.mockReset();
+  openMock.mockReset();
+  saveMock.mockReset();
+  startTaskMock.mockReset();
+});
 
 const NOW = new Date(2026, 8, 28, 0, 5, 9);
 
@@ -39,5 +68,41 @@ describe('backupTaskName', () => {
   it('MongoDB 按库备份，任务标题要说是哪个库；别的连接只对着一个库，连接名就够', () => {
     expect(backupTaskName({ name: 'prod', db_type: DatabaseType.MongoDB }, 'shop')).toBe('prod / shop');
     expect(backupTaskName({ name: 'prod', db_type: DatabaseType.PostgreSQL })).toBe('prod');
+  });
+});
+
+describe('Mac App Store 沙盒备份兼容', () => {
+  it('MAS 渠道只对嵌入式库启用备份，屏蔽依赖外部 CLI 的 PostgreSQL / MySQL', () => {
+    expect(backupSupported({ db_type: DatabaseType.SQLite, options: {} }, 'macAppStore')).toBe(true);
+    expect(backupSupported({ db_type: DatabaseType.DuckDB, options: {} }, 'macAppStore')).toBe(true);
+    expect(backupSupported({ db_type: DatabaseType.PostgreSQL, options: {} }, 'macAppStore')).toBe(false);
+    expect(backupSupported({ db_type: DatabaseType.MySQL, options: {}, database: 'shop' }, 'macAppStore')).toBe(false);
+  });
+
+  it('MAS 下 DuckDB 备份改用选择父目录并拼接备份子目录名，不走单文件 save()', async () => {
+    invokeMock.mockResolvedValue('macAppStore');
+    openMock.mockResolvedValue('/Users/alice/Backups');
+
+    const duckConn = {
+      id: 'duck-1',
+      name: 'Analytics',
+      db_type: DatabaseType.DuckDB,
+      database: '/Users/alice/data/warehouse.duckdb',
+      options: {},
+    } as unknown as ConnectionProfile;
+
+    await startDatabaseBackup(duckConn);
+
+    expect(saveMock).not.toHaveBeenCalled();
+    expect(openMock).toHaveBeenCalledWith(expect.objectContaining({ directory: true, multiple: false }));
+    expect(startTaskMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'backup',
+        payload: expect.objectContaining({
+          connectionId: 'duck-1',
+          path: expect.stringMatching(/^\/Users\/alice\/Backups\/warehouse-backup-\d{8}-\d{6}$/),
+        }),
+      }),
+    );
   });
 });

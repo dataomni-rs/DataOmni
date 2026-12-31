@@ -74,6 +74,8 @@ impl From<russh::Error> for TunnelError {
 /// 否则英文界面上会印出中文，这在 TLS 那边已经真的发生过。
 pub const SSH_HOST_KEY_CHANGED: &str = "DATAOMNI_SSH_HOST_KEY_CHANGED";
 pub const SSH_HOST_KEY_UNKNOWN: &str = "DATAOMNI_SSH_HOST_KEY_UNKNOWN";
+/// 二次握手核验时服务端返回的公钥指纹与用户确认的不一致（防 TOCTOU 中间人）
+pub const SSH_HOST_KEY_MISMATCH: &str = "DATAOMNI_SSH_HOST_KEY_MISMATCH";
 pub const SSH_PRIVATE_KEY_UNREADABLE: &str = "DATAOMNI_SSH_PRIVATE_KEY_UNREADABLE";
 /// 私钥有口令而这里没有口令。和「读不了」分开：用户的下一步是去填那一格，
 /// 不是去查文件权限
@@ -253,13 +255,226 @@ fn expand_home(path: &str) -> String {
   format!("{}{rest}", home.display())
 }
 
-/// 用户自己的 `~/.ssh/known_hosts`——和命令行 `ssh` 读的是同一份。
-///
-/// 应用另存一份的后果是「ssh 连得上但这里连不上」，而且用户在两处各信任
-/// 一次同一台主机。拿不到 home 时返回 `None`：那时报「读不到 known_hosts」，
-/// 而不是拿一个空路径去校验然后把每台主机都当成没见过。
-pub fn default_known_hosts() -> Option<PathBuf> {
+/// 按构建渠道选择 `known_hosts` 位置（`rfcs/mac-app-store.md` §3.4）：
+/// - 非 MAS 构建：读用户 `~/.ssh/known_hosts`，与命令行 `ssh` 保持同一份；
+/// - MAS 沙盒构建：宿主 `~/.ssh` 不可直读，迁入应用容器 `<app_config_dir>/known_hosts`。
+pub fn known_hosts_path_for(is_mas_build: bool, app_config_dir: Option<&Path>) -> Option<PathBuf> {
+  if is_mas_build {
+    return app_config_dir.map(|dir| dir.join("known_hosts")).or_else(|| {
+      crate::services::app_identity::app_identity().config_dir().map(|dir| dir.join("known_hosts"))
+    });
+  }
   std::env::home_dir().map(|home| home.join(".ssh").join("known_hosts"))
+}
+
+/// 用户自己的 `~/.ssh/known_hosts`（非 MAS）或应用容器内 `known_hosts`（MAS）。
+pub fn default_known_hosts() -> Option<PathBuf> {
+  known_hosts_path_for(cfg!(feature = "mas"), None)
+}
+
+/// 优先结合 Tauri 解析出的 `app_config_dir` 计算当前生效的 `known_hosts` 路径。
+pub fn default_known_hosts_with_config_dir(app_config_dir: Option<&Path>) -> Option<PathBuf> {
+  known_hosts_path_for(cfg!(feature = "mas"), app_config_dir)
+}
+
+fn format_known_hosts_entry(host: &str, port: u16, key: &PublicKey) -> Result<String, TunnelError> {
+  let host_trimmed = host.trim();
+  if host_trimmed.is_empty() || host_trimmed.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+  {
+    return Err(TunnelError::Ssh {
+      message: "invalid SSH host name for known_hosts entry".to_string(),
+    });
+  }
+  let normalized_host = host_trimmed.to_ascii_lowercase();
+  let host_token = if port == 22 { normalized_host } else { format!("[{normalized_host}]:{port}") };
+  let openssh_key = key.to_openssh().map_err(|error| TunnelError::Ssh {
+    message: format!("failed to format SSH host public key: {error}"),
+  })?;
+  Ok(format!("{host_token} {openssh_key}"))
+}
+
+fn write_known_hosts_atomically(dest: &Path, contents: &str) -> Result<(), String> {
+  if let Some(parent) = dest.parent() {
+    if !parent.as_os_str().is_empty() {
+      std::fs::create_dir_all(parent)
+        .map_err(|error| format!("{SSH_KNOWN_HOSTS_UNREADABLE}: {error}"))?;
+    }
+  }
+  let part = dest.with_file_name(format!(
+    "{}.part-{}",
+    dest.file_name().and_then(|name| name.to_str()).unwrap_or("known_hosts"),
+    uuid::Uuid::new_v4()
+  ));
+  std::fs::write(&part, contents)
+    .map_err(|error| format!("{SSH_KNOWN_HOSTS_UNREADABLE}: {error}"))?;
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(&part, std::fs::Permissions::from_mode(0o600));
+  }
+  std::fs::rename(&part, dest).map_err(|error| {
+    let _ = std::fs::remove_file(&part);
+    format!("{SSH_KNOWN_HOSTS_UNREADABLE}: {error}")
+  })?;
+  Ok(())
+}
+
+/// 校验对端公钥指纹与用户显式确认的 `expected_fingerprint` 逐字节一致，且绝不覆盖已有冲突主机键，
+/// 随后将 OpenSSH 格式公钥行原子追加写入 `known_hosts`。
+pub fn append_trusted_host_key(
+  host: &str,
+  port: u16,
+  key: &PublicKey,
+  expected_fingerprint: &str,
+  known_hosts: &Path,
+) -> Result<(), TunnelError> {
+  let actual = key.fingerprint(HashAlg::Sha256).to_string();
+  if actual != expected_fingerprint.trim() {
+    return Err(TunnelError::Ssh { message: format!("{SSH_HOST_KEY_MISMATCH}: {actual}") });
+  }
+
+  match verify_host_key(host, port, key, known_hosts) {
+    Ok(()) => return Ok(()),
+    Err(TunnelError::HostKeyChanged { recorded, fingerprint }) => {
+      return Err(TunnelError::HostKeyChanged { recorded, fingerprint });
+    }
+    Err(TunnelError::HostKeyUnknown { .. }) => {}
+    Err(other) => return Err(other),
+  }
+
+  let entry = format_known_hosts_entry(host, port, key)?;
+  let mut contents = match std::fs::read_to_string(known_hosts) {
+    Ok(existing) => existing,
+    Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+    Err(error) => {
+      return Err(TunnelError::Ssh { message: format!("{SSH_KNOWN_HOSTS_UNREADABLE}: {error}") });
+    }
+  };
+  if !contents.is_empty() && !contents.ends_with('\n') {
+    contents.push('\n');
+  }
+  contents.push_str(&entry);
+  contents.push('\n');
+  write_known_hosts_atomically(known_hosts, &contents)
+    .map_err(|message| TunnelError::Ssh { message })
+}
+
+struct CaptureHostKeyHandler {
+  captured: Arc<std::sync::Mutex<Option<Result<PublicKey, TunnelError>>>>,
+}
+
+impl client::Handler for CaptureHostKeyHandler {
+  type Error = TunnelError;
+
+  async fn check_server_key(
+    &mut self,
+    server_public_key: &PublicKeyOrCertificate,
+  ) -> Result<bool, Self::Error> {
+    let outcome = match server_public_key {
+      PublicKeyOrCertificate::PublicKey { key, .. } => Ok(key.clone()),
+      _ => Err(TunnelError::Ssh { message: SSH_HOST_KEY_CERTIFICATE.to_string() }),
+    };
+    if let Ok(mut slot) = self.captured.lock() {
+      *slot = Some(outcome);
+    }
+    // 捕获公钥后立即拒绝继续握手，绝不进入认证阶段
+    Ok(false)
+  }
+}
+
+/// 重新与目标跳板机做仅限密钥交换的轻量握手，确认公钥指纹与 `expected_fingerprint` 一致后写入 `known_hosts`。
+pub async fn probe_and_trust_host_key(
+  host: &str,
+  port: u16,
+  expected_fingerprint: &str,
+  known_hosts: &Path,
+) -> Result<(), TunnelError> {
+  let captured: Arc<std::sync::Mutex<Option<Result<PublicKey, TunnelError>>>> =
+    Arc::new(std::sync::Mutex::new(None));
+  let handler = CaptureHostKeyHandler { captured: Arc::clone(&captured) };
+  let ssh_config = Arc::new(client::Config::default());
+
+  let connect_result =
+    tokio::time::timeout(CONNECT_TIMEOUT, client::connect(ssh_config, (host, port), handler)).await;
+  if connect_result.is_err() {
+    return Err(TunnelError::Ssh {
+      message: format!("{SSH_CONNECT_TIMEOUT}: {}", CONNECT_TIMEOUT.as_secs()),
+    });
+  }
+
+  let captured_key = captured.lock().ok().and_then(|mut slot| slot.take());
+
+  let key = match captured_key {
+    Some(Ok(key)) => key,
+    Some(Err(error)) => return Err(error),
+    None => match connect_result {
+      Ok(Err(error)) => return Err(error),
+      _ => {
+        return Err(TunnelError::Ssh {
+          message: "server did not present an SSH host public key".to_string(),
+        });
+      }
+    },
+  };
+
+  append_trusted_host_key(host, port, &key, expected_fingerprint, known_hosts)
+}
+
+const MAX_KNOWN_HOSTS_IMPORT_BYTES: u64 = 2 * 1024 * 1024;
+
+/// 从用户选中的已有 `known_hosts` 文件中过滤出合法公钥行并去重追加到目标 `known_hosts`，返回新增条数。
+pub fn import_known_hosts_file(source: &Path, dest: &Path) -> Result<usize, String> {
+  let meta =
+    std::fs::metadata(source).map_err(|error| format!("{SSH_KNOWN_HOSTS_UNREADABLE}: {error}"))?;
+  if meta.len() > MAX_KNOWN_HOSTS_IMPORT_BYTES {
+    return Err(format!("{SSH_KNOWN_HOSTS_UNREADABLE}: file exceeds 2 MB limit"));
+  }
+  let source_text = std::fs::read_to_string(source)
+    .map_err(|error| format!("{SSH_KNOWN_HOSTS_UNREADABLE}: {error}"))?;
+
+  let mut dest_text = match std::fs::read_to_string(dest) {
+    Ok(existing) => existing,
+    Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+    Err(error) => return Err(format!("{SSH_KNOWN_HOSTS_UNREADABLE}: {error}")),
+  };
+
+  let mut existing_lines: std::collections::HashSet<String> =
+    dest_text.lines().map(|line| line.trim().to_string()).filter(|line| !line.is_empty()).collect();
+
+  let mut imported = 0usize;
+  let mut to_append = Vec::new();
+  for raw_line in source_text.lines() {
+    let trimmed = raw_line.trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('@') {
+      continue;
+    }
+    let mut parts = trimmed.split_whitespace();
+    let (Some(hosts), Some(key_type), Some(key_b64)) = (parts.next(), parts.next(), parts.next())
+    else {
+      continue;
+    };
+    let candidate_key = format!("{key_type} {key_b64}");
+    if russh::keys::ssh_key::PublicKey::from_openssh(&candidate_key).is_err() {
+      continue;
+    }
+    let normalized_line = format!("{hosts} {candidate_key}");
+    if existing_lines.insert(normalized_line.clone()) {
+      to_append.push(normalized_line);
+      imported += 1;
+    }
+  }
+
+  if imported > 0 {
+    if !dest_text.is_empty() && !dest_text.ends_with('\n') {
+      dest_text.push('\n');
+    }
+    for line in to_append {
+      dest_text.push_str(&line);
+      dest_text.push('\n');
+    }
+    write_known_hosts_atomically(dest, &dest_text)?;
+  }
+  Ok(imported)
 }
 
 /// 读私钥，把三种失败分开报。
@@ -769,5 +984,83 @@ mod tests {
     profile.port = 33307;
     let fp_c = tunnel_fingerprint(&profile, &tunnel);
     assert_ne!(fp_b, fp_c);
+  }
+
+  #[test]
+  fn mas_known_hosts_routes_to_app_config_dir_while_standalone_uses_home_ssh() {
+    let config_dir = Path::new("/Users/alice/Library/Containers/com.dataomni.app/Data/config");
+    assert_eq!(known_hosts_path_for(true, Some(config_dir)), Some(config_dir.join("known_hosts")));
+    if let Some(home) = std::env::home_dir() {
+      assert_eq!(
+        known_hosts_path_for(false, Some(config_dir)),
+        Some(home.join(".ssh").join("known_hosts"))
+      );
+    }
+  }
+
+  #[test]
+  fn append_trusted_host_key_verifies_fingerprint_refuses_mitm_and_passes_subsequent_verify() {
+    let dir = std::env::temp_dir().join(format!("dataomni-kh-trust-{}", uuid::Uuid::new_v4()));
+    let known_hosts = dir.join("known_hosts");
+    let key_a = public_key(KEY_A);
+    let key_b = public_key(KEY_B);
+    let fp_a = key_a.fingerprint(HashAlg::Sha256).to_string();
+    let fp_b = key_b.fingerprint(HashAlg::Sha256).to_string();
+
+    // 1. 反向门禁：指纹不匹配时拒绝写入且不建文件
+    let mismatch_err =
+      append_trusted_host_key("jump.example.com", 2222, &key_a, &fp_b, &known_hosts)
+        .expect_err("fingerprint mismatch must be refused");
+    assert!(mismatch_err.to_string().starts_with(SSH_HOST_KEY_MISMATCH), "{mismatch_err}");
+    assert!(!known_hosts.exists());
+
+    // 2. 反向门禁：主机名带换行符拒绝写入防注入
+    assert!(append_trusted_host_key("jump\nevil.com", 22, &key_a, &fp_a, &known_hosts).is_err());
+
+    // 3. 正向验证：指纹一致时写入 `[host]:2222` 且二次握手校验通过
+    append_trusted_host_key("Jump.Example.COM", 2222, &key_a, &fp_a, &known_hosts)
+      .expect("matching fingerprint must persist");
+    assert_eq!(verify_host_key("jump.example.com", 2222, &key_a, &known_hosts), Ok(()));
+
+    // 4. 幂等：重复信任同一主机公钥不报错也不重复写行
+    append_trusted_host_key("jump.example.com", 2222, &key_a, &fp_a, &known_hosts)
+      .expect("idempotent trust");
+    let content_before = std::fs::read_to_string(&known_hosts).expect("read");
+    assert_eq!(content_before.lines().count(), 1);
+
+    // 5. 反向门禁（MITM）：同主机换了新公钥 KEY_B，即使传入 fp_b 也绝不覆盖已有记录
+    let changed_err =
+      append_trusted_host_key("jump.example.com", 2222, &key_b, &fp_b, &known_hosts)
+        .expect_err("conflicting host key must never be overwritten");
+    assert!(matches!(changed_err, TunnelError::HostKeyChanged { .. }), "{changed_err:?}");
+    assert_eq!(std::fs::read_to_string(&known_hosts).expect("read"), content_before);
+
+    let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn import_known_hosts_copies_only_valid_key_lines_and_deduplicates() {
+    let dir = std::env::temp_dir().join(format!("dataomni-kh-import-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let source = dir.join("source_known_hosts");
+    let dest = dir.join("dest_known_hosts");
+
+    std::fs::write(
+      &source,
+      format!(
+        "# comment line\n\njump1.example.com {KEY_A} user@host\nnot-a-valid-line\n[jump2.example.com]:2222 {KEY_B}\n@cert-authority *.example.com {KEY_A}\n"
+      ),
+    )
+    .expect("seed source");
+
+    let count = import_known_hosts_file(&source, &dest).expect("first import");
+    assert_eq!(count, 2);
+    assert_eq!(verify_host_key("jump1.example.com", 22, &public_key(KEY_A), &dest), Ok(()));
+    assert_eq!(verify_host_key("jump2.example.com", 2222, &public_key(KEY_B), &dest), Ok(()));
+
+    // 二次导入完全去重
+    assert_eq!(import_known_hosts_file(&source, &dest).expect("second import"), 0);
+
+    let _ = std::fs::remove_dir_all(&dir);
   }
 }

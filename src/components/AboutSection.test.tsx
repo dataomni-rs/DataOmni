@@ -90,4 +90,36 @@ describe('AboutSection', () => {
     expect(invokeMock).toHaveBeenCalledWith('open_project_link', { target: 'websiteZh' });
     expect(container.textContent).toContain('无法在浏览器中打开链接：XDG_OPEN_ERROR');
   });
+
+  it('hides the in-app update check toggle on Mac App Store builds while keeping standalone visible', async () => {
+    await act(async () => {
+      root.render(<AboutSection />);
+    });
+    expect(container.querySelector('input[type="checkbox"]')).not.toBeNull();
+
+    invokeMock.mockImplementation((command: string) => {
+      if (command === 'diagnostics') {
+        return Promise.resolve({
+          app_version: '1.4.2',
+          os: 'macos',
+          arch: 'aarch64',
+          webview_version: '619.1',
+          ai: true,
+          log_file: '/tmp/dataomni.log',
+        });
+      }
+      if (command === 'install_channel') {
+        return Promise.resolve('macAppStore');
+      }
+      return Promise.resolve();
+    });
+
+    act(() => root.unmount());
+    root = createRoot(container);
+    await act(async () => {
+      root.render(<AboutSection />);
+    });
+    expect(container.querySelector('input[type="checkbox"]')).toBeNull();
+    expect(buttonByText('Website')).toBeDefined();
+  });
 });

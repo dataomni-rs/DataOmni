@@ -81,6 +81,8 @@ pub struct EngineRegistries {
   pub neo4j: crate::services::neo4j::Neo4jRegistry,
   pub es: crate::services::elasticsearch::EsRegistry,
   connection_meta: Mutex<HashMap<String, crate::services::policy_gate::PolicyConnection>>,
+  sandbox_guards:
+    Mutex<HashMap<String, Vec<crate::services::sandbox_bookmarks::SandboxAccessGuard>>>,
 }
 
 impl EngineRegistries {
@@ -95,6 +97,23 @@ impl EngineRegistries {
     }
   }
 
+  /// 将连接生命周期内的 macOS App Sandbox 安全作用域守卫绑定到池键；
+  /// 连接关闭调用 [`remove_connection_meta`] 时在锁外析构并释放底层作用域引用计数。
+  pub fn register_sandbox_guards(
+    &self,
+    key: String,
+    guards: Vec<crate::services::sandbox_bookmarks::SandboxAccessGuard>,
+  ) {
+    if guards.is_empty() {
+      return;
+    }
+    let replaced = match self.sandbox_guards.lock() {
+      Ok(mut map) => map.insert(key, guards),
+      Err(_) => None,
+    };
+    drop(replaced);
+  }
+
   pub fn connection_meta(
     &self,
     key: &str,
@@ -106,6 +125,8 @@ impl EngineRegistries {
     if let Ok(mut map) = self.connection_meta.lock() {
       map.remove(key);
     }
+    let removed_guards = self.sandbox_guards.lock().ok().and_then(|mut map| map.remove(key));
+    drop(removed_guards);
   }
 }
 

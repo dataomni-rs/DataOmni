@@ -2,7 +2,10 @@
 
 use crate::services::app_identity::{app_identity, AppIdentity};
 use crate::services::http_endpoint::error_chain;
-use tauri::{AppHandle, Emitter, Manager};
+#[cfg(all(feature = "updater", not(feature = "mas")))]
+use tauri::Emitter;
+use tauri::{AppHandle, Manager};
+#[cfg(all(feature = "updater", not(feature = "mas")))]
 use tauri_plugin_updater::UpdaterExt;
 
 /// 日志文件名（不带扩展名）。`tauri-plugin-log` 写到系统的应用日志目录下，加上 `.log`
@@ -12,12 +15,15 @@ pub const LOG_REVEAL_FAILED: &str = "DATAOMNI_LOG_REVEAL_FAILED";
 /// 没问到最新版本：离线、被墙、GitHub 限流，或者回答的形状不对。启动时的检查不显示它，只进日志
 pub const UPDATE_CHECK_FAILED: &str = "DATAOMNI_UPDATE_CHECK_FAILED";
 /// 更新包 Ed25519 签名校验未通过（压缩包被篡改、签名损坏或版本不匹配）
+#[cfg_attr(not(all(feature = "updater", not(feature = "mas"))), allow(dead_code))]
 pub const UPDATE_SIGNATURE_INVALID: &str = "DATAOMNI_UPDATE_SIGNATURE_INVALID";
 /// 更新包下载失败（网络中断、服务端 404/5xx 等）
+#[cfg_attr(not(all(feature = "updater", not(feature = "mas"))), allow(dead_code))]
 pub const UPDATE_DOWNLOAD_FAILED: &str = "DATAOMNI_UPDATE_DOWNLOAD_FAILED";
 /// 尚未下载并通过验签就请求安装更新
 pub const UPDATE_NOT_DOWNLOADED: &str = "DATAOMNI_UPDATE_NOT_DOWNLOADED";
 /// 安装已验签的更新包失败（目录无写权限、跨卷重命名失败或安装器未能拉起）
+#[cfg_attr(not(all(feature = "updater", not(feature = "mas"))), allow(dead_code))]
 pub const UPDATE_INSTALL_FAILED: &str = "DATAOMNI_UPDATE_INSTALL_FAILED";
 /// 系统浏览器没能打开固定外链
 pub const EXTERNAL_LINK_OPEN_FAILED: &str = "DATAOMNI_EXTERNAL_LINK_OPEN_FAILED";
@@ -27,8 +33,11 @@ const LATEST_RELEASE_API: &str =
   "https://api.github.com/repos/dataomni-rs/DataOmni/releases/latest";
 const RELEASE_PAGE: &str = "https://github.com/dataomni-rs/DataOmni/releases/tag/v";
 const UPDATE_CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+#[cfg(all(feature = "updater", not(feature = "mas")))]
 const UPDATE_DOWNLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+#[cfg(all(feature = "updater", not(feature = "mas")))]
 const UPDATE_PROGRESS_EVENT: &str = "app-update-progress";
+#[cfg(all(feature = "updater", not(feature = "mas")))]
 const PROGRESS_EMIT_STEP_BYTES: u64 = 128 * 1024;
 
 /// 允许从设置或原生菜单打开的固定外部链接（拒绝前端传入任意网址）
@@ -58,6 +67,7 @@ pub struct Diagnostics {
   /// WebView 的版本：WKWebView、WebView2、WebKitGTK。界面上的怪事多半跟它走
   pub webview_version: Option<String>,
   pub ai: bool,
+  pub install_channel: InstallChannel,
   pub log_file: Option<String>,
 }
 
@@ -73,6 +83,7 @@ pub fn diagnostics(app: AppHandle) -> Diagnostics {
     arch: std::env::consts::ARCH,
     webview_version: tauri::webview_version().ok(),
     ai: cfg!(feature = "ai"),
+    install_channel: install_channel(),
     log_file: log_file(&app).map(|path| path.display().to_string()),
   }
 }
@@ -147,12 +158,13 @@ async fn fetch_latest_release_with_fallback(
   fetch_latest_version_from(client, github_url, true, latest_version, "tag_name").await
 }
 
-async fn latest_release_with_identity(
+async fn latest_release_with_policy(
   identity: &AppIdentity,
+  is_mas_build: bool,
   mirror_url: &str,
   github_url: &str,
 ) -> Result<String, String> {
-  if !identity.allow_public_update_check {
+  if is_mas_build || !identity.allow_public_update_check {
     return Err(format!("{UPDATE_CHECK_FAILED}: public update check is disabled"));
   }
   crate::services::sqlx_pool::ensure_tls_provider();
@@ -171,12 +183,27 @@ async fn latest_release_with_identity(
   Ok(version)
 }
 
+#[cfg(test)]
+async fn latest_release_with_identity(
+  identity: &AppIdentity,
+  mirror_url: &str,
+  github_url: &str,
+) -> Result<String, String> {
+  latest_release_with_policy(identity, false, mirror_url, github_url).await
+}
+
 /// 查询最新发布的版本号：优先访问官方镜像 `dl.dataomni.dev/latest.json`（国内直连可用且免 GitHub API 限流），
 /// 不可用时自动回退 GitHub Releases API。走系统代理（不加 `no_proxy`）：要翻出去的人本来就配着代理；
-/// 若当前进程身份关闭了公网检查（如企业离线发行版），直接短路返回而不创建任何网络请求。
+/// 若当前为 Mac App Store 构建或进程身份关闭了公网检查（如企业离线发行版），直接短路返回而不创建任何网络请求。
 #[tauri::command]
 pub async fn latest_release() -> Result<String, String> {
-  latest_release_with_identity(app_identity(), LATEST_RELEASE_MIRROR, LATEST_RELEASE_API).await
+  latest_release_with_policy(
+    app_identity(),
+    cfg!(feature = "mas"),
+    LATEST_RELEASE_MIRROR,
+    LATEST_RELEASE_API,
+  )
+  .await
 }
 
 /// 在浏览器里打开某个版本的发布页。网址在这里拼，前端只给版本号——不给前端开一个「打开任意网址」的口子
@@ -189,21 +216,26 @@ pub fn open_release_page(version: String) -> Result<(), String> {
     .map_err(|error| format!("{UPDATE_CHECK_FAILED}: {error}"))
 }
 
-/// 当前运行副本由哪种渠道安装（见 `rfcs/auto-update.md` §3）
+/// 当前运行副本由哪种渠道安装（见 `rfcs/auto-update.md` §3、`rfcs/mac-app-store.md` §3.1）
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum InstallChannel {
   Standalone,
   Homebrew,
   SystemPackage,
+  MacAppStore,
 }
 
-fn detect_install_channel_for(
+fn detect_install_channel_with_mas(
   os: &str,
   exe_path: Option<&std::path::Path>,
   homebrew_caskroom_present: bool,
   identity: &AppIdentity,
+  is_mas_build: bool,
 ) -> InstallChannel {
+  if is_mas_build {
+    return InstallChannel::MacAppStore;
+  }
   if os == "macos"
     && identity.is_community()
     && homebrew_caskroom_present
@@ -215,6 +247,16 @@ fn detect_install_channel_for(
     return InstallChannel::SystemPackage;
   }
   InstallChannel::Standalone
+}
+
+#[cfg(test)]
+fn detect_install_channel_for(
+  os: &str,
+  exe_path: Option<&std::path::Path>,
+  homebrew_caskroom_present: bool,
+  identity: &AppIdentity,
+) -> InstallChannel {
+  detect_install_channel_with_mas(os, exe_path, homebrew_caskroom_present, identity, false)
 }
 
 #[cfg(test)]
@@ -238,12 +280,21 @@ pub fn compiled_drivers() -> Vec<crate::models::DatabaseType> {
 
 #[tauri::command]
 pub fn install_channel() -> InstallChannel {
+  if cfg!(feature = "mas") {
+    return InstallChannel::MacAppStore;
+  }
   let identity = app_identity();
   let exe = std::env::current_exe().ok();
   let caskroom_present = identity.is_community()
     && (std::path::Path::new("/opt/homebrew/Caskroom/dataomni").is_dir()
       || std::path::Path::new("/usr/local/Caskroom/dataomni").is_dir());
-  detect_install_channel_for(std::env::consts::OS, exe.as_deref(), caskroom_present, identity)
+  detect_install_channel_with_mas(
+    std::env::consts::OS,
+    exe.as_deref(),
+    caskroom_present,
+    identity,
+    false,
+  )
 }
 
 /// 在浏览器里打开官网或问题反馈页。目标写成枚举，不在 IPC 层暴露任意 URL
@@ -253,14 +304,21 @@ pub fn open_project_link(target: ProjectLink) -> Result<(), String> {
     .map_err(|error| format!("{EXTERNAL_LINK_OPEN_FAILED}: {error}"))
 }
 
+#[cfg(all(feature = "updater", not(feature = "mas")))]
 enum StagedAppUpdate {
   Available(tauri_plugin_updater::Update),
   Verified { update: tauri_plugin_updater::Update, bytes: Vec<u8> },
 }
 
 /// 进程内暂存的应用更新状态：字节在后端内存里经 Ed25519 验签后再交给安装步骤，不从前端回传包体
+#[cfg(all(feature = "updater", not(feature = "mas")))]
 #[derive(Default)]
 pub struct AppUpdateState(std::sync::Mutex<Option<StagedAppUpdate>>);
+
+/// MAS 或关闭 `updater` 特性时的零尺寸占位状态（物理不编入 `tauri-plugin-updater`）
+#[cfg(not(all(feature = "updater", not(feature = "mas"))))]
+#[derive(Default)]
+pub struct AppUpdateState(());
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -271,6 +329,7 @@ pub struct AvailableAppUpdate {
   pub pub_date: Option<String>,
 }
 
+#[cfg(all(feature = "updater", not(feature = "mas")))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateDownloadProgress {
@@ -285,6 +344,7 @@ pub struct VerifiedAppUpdate {
   pub bytes_len: usize,
 }
 
+#[cfg(any(test, all(feature = "updater", not(feature = "mas"))))]
 fn is_macos_app_bundle_executable(path: &std::path::Path) -> bool {
   let Some(macos_dir) = path.parent() else {
     return false;
@@ -303,6 +363,7 @@ fn is_macos_app_bundle_executable(path: &std::path::Path) -> bool {
 /// 仅独立安装的正式打包副本允许走应用内自替换：
 /// - Homebrew Cask 走 `brew upgrade --cask dataomni`，Linux `.deb`/`.rpm` 走系统包管理器；
 /// - 开发期 `target/debug/dataomni` 不允许自替换（macOS 解包逻辑会按两级父目录误覆盖构建输出目录）
+#[cfg(any(test, all(feature = "updater", not(feature = "mas"))))]
 fn supports_in_app_update_from(
   os: &str,
   exe_path: Option<&std::path::Path>,
@@ -320,6 +381,7 @@ fn supports_in_app_update_from(
   }
 }
 
+#[cfg(any(test, all(feature = "updater", not(feature = "mas"))))]
 fn supports_in_app_update_for_identity(
   os: &str,
   exe_path: Option<&std::path::Path>,
@@ -333,7 +395,11 @@ fn supports_in_app_update_for_identity(
   supports_in_app_update_from(os, exe_path, channel, bundle_type)
 }
 
+#[cfg(any(test, all(feature = "updater", not(feature = "mas"))))]
 fn supports_in_app_update() -> bool {
+  if !cfg!(feature = "updater") || cfg!(feature = "mas") {
+    return false;
+  }
   let identity = app_identity();
   if !identity.allow_public_update_check {
     return false;
@@ -349,6 +415,7 @@ fn supports_in_app_update() -> bool {
   )
 }
 
+#[cfg(all(feature = "updater", not(feature = "mas")))]
 fn classify_updater_error(error: &tauri_plugin_updater::Error, fallback_code: &str) -> String {
   use tauri_plugin_updater::Error as UpdaterError;
   let code = match error {
@@ -362,6 +429,7 @@ fn classify_updater_error(error: &tauri_plugin_updater::Error, fallback_code: &s
   format!("{code}: {error}")
 }
 
+#[cfg(all(feature = "updater", not(feature = "mas")))]
 fn available_from_update(update: &tauri_plugin_updater::Update) -> AvailableAppUpdate {
   let pub_date =
     update.date.and_then(|date| date.format(&time::format_description::well_known::Rfc3339).ok());
@@ -373,6 +441,7 @@ fn available_from_update(update: &tauri_plugin_updater::Update) -> AvailableAppU
   }
 }
 
+#[cfg(all(feature = "updater", not(feature = "mas")))]
 async fn check_update_with_builder(
   builder: tauri_plugin_updater::UpdaterBuilder,
   state: &AppUpdateState,
@@ -403,6 +472,7 @@ async fn check_update_with_builder(
   }
 }
 
+#[cfg(all(feature = "updater", not(feature = "mas")))]
 async fn download_staged_update<F: FnMut(UpdateDownloadProgress)>(
   state: &AppUpdateState,
   mut on_progress: F,
@@ -447,6 +517,7 @@ async fn download_staged_update<F: FnMut(UpdateDownloadProgress)>(
   Ok(info)
 }
 
+#[cfg(all(feature = "updater", not(feature = "mas")))]
 fn take_verified_update(
   state: &AppUpdateState,
 ) -> Result<(tauri_plugin_updater::Update, Vec<u8>), String> {
@@ -466,10 +537,18 @@ pub async fn check_app_update(
   app: AppHandle,
   state: tauri::State<'_, AppUpdateState>,
 ) -> Result<Option<AvailableAppUpdate>, String> {
-  if !supports_in_app_update() {
-    return Ok(None);
+  #[cfg(all(feature = "updater", not(feature = "mas")))]
+  {
+    if !supports_in_app_update() {
+      return Ok(None);
+    }
+    check_update_with_builder(app.updater_builder().timeout(UPDATE_CHECK_TIMEOUT), &state).await
   }
-  check_update_with_builder(app.updater_builder().timeout(UPDATE_CHECK_TIMEOUT), &state).await
+  #[cfg(not(all(feature = "updater", not(feature = "mas"))))]
+  {
+    let _ = (app, state);
+    Ok(None)
+  }
 }
 
 /// 下载最新版本的安装包并在内存中完成 Ed25519 签名校验（不改写磁盘上的当前应用，不重启）
@@ -478,21 +557,29 @@ pub async fn download_app_update(
   app: AppHandle,
   state: tauri::State<'_, AppUpdateState>,
 ) -> Result<VerifiedAppUpdate, String> {
-  if !supports_in_app_update() {
-    return Err(UPDATE_NOT_DOWNLOADED.to_string());
-  }
-  if state.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_none() {
-    let found =
-      check_update_with_builder(app.updater_builder().timeout(UPDATE_CHECK_TIMEOUT), &state)
-        .await?;
-    if found.is_none() {
+  #[cfg(all(feature = "updater", not(feature = "mas")))]
+  {
+    if !supports_in_app_update() {
       return Err(UPDATE_NOT_DOWNLOADED.to_string());
     }
+    if state.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_none() {
+      let found =
+        check_update_with_builder(app.updater_builder().timeout(UPDATE_CHECK_TIMEOUT), &state)
+          .await?;
+      if found.is_none() {
+        return Err(UPDATE_NOT_DOWNLOADED.to_string());
+      }
+    }
+    download_staged_update(&state, |progress| {
+      let _ = app.emit(UPDATE_PROGRESS_EVENT, progress);
+    })
+    .await
   }
-  download_staged_update(&state, |progress| {
-    let _ = app.emit(UPDATE_PROGRESS_EVENT, progress);
-  })
-  .await
+  #[cfg(not(all(feature = "updater", not(feature = "mas"))))]
+  {
+    let _ = (app, state);
+    Err(UPDATE_NOT_DOWNLOADED.to_string())
+  }
 }
 
 /// 用户显式确认且前端已冲刷草稿、关闭会话后，安装已验签的更新包并重启
@@ -501,20 +588,31 @@ pub fn install_app_update(
   app: AppHandle,
   state: tauri::State<'_, AppUpdateState>,
 ) -> Result<(), String> {
-  let (update, bytes) = take_verified_update(&state)?;
-  if let Err(error) = update.install(&bytes) {
-    let message = classify_updater_error(&error, UPDATE_INSTALL_FAILED);
-    // 安装失败（如权限不足或磁盘满）时把已验签包放回暂存区，用户处理后重试无需再下载一遍
-    let mut guard = state.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    *guard = Some(StagedAppUpdate::Verified { update, bytes });
-    return Err(message);
-  }
-  #[cfg(not(windows))]
-  app.restart();
-  #[cfg(windows)]
+  #[cfg(all(feature = "updater", not(feature = "mas")))]
   {
-    let _ = app;
-    Ok(())
+    if !supports_in_app_update() {
+      return Err(UPDATE_NOT_DOWNLOADED.to_string());
+    }
+    let (update, bytes) = take_verified_update(&state)?;
+    if let Err(error) = update.install(&bytes) {
+      let message = classify_updater_error(&error, UPDATE_INSTALL_FAILED);
+      // 安装失败（如权限不足或磁盘满）时把已验签包放回暂存区，用户处理后重试无需再下载一遍
+      let mut guard = state.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+      *guard = Some(StagedAppUpdate::Verified { update, bytes });
+      return Err(message);
+    }
+    #[cfg(not(windows))]
+    app.restart();
+    #[cfg(windows)]
+    {
+      let _ = app;
+      Ok(())
+    }
+  }
+  #[cfg(not(all(feature = "updater", not(feature = "mas"))))]
+  {
+    let _ = (app, state);
+    Err(UPDATE_NOT_DOWNLOADED.to_string())
   }
 }
 
@@ -863,6 +961,7 @@ mod tests {
   /// 1. `tauri.conf.json` 的生产公钥可被 `minisign_verify::PublicKey` 正常解码，且对未授权包体必然验签拒绝；
   /// 2. 合法 Ed25519 签名的更新包通过验签，篡改 1 字节包体或损坏 `.sig` 签名时必然被 `minisign_verify` 拒绝，
   ///    且 `classify_updater_error` 稳定映射为 `DATAOMNI_UPDATE_SIGNATURE_INVALID`。
+  #[cfg(all(feature = "updater", not(feature = "mas")))]
   #[test]
   fn signed_update_verifies_and_rejects_one_byte_payload_or_signature_tampering() {
     use base64::Engine;
@@ -981,5 +1080,101 @@ mod tests {
       ),
       InstallChannel::Standalone,
     );
+  }
+
+  #[tokio::test]
+  async fn mas_build_identifies_mac_app_store_and_short_circuits_public_updates() {
+    use std::path::Path;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use tauri::utils::config::BundleType;
+
+    let serialized = serde_json::to_string(&InstallChannel::MacAppStore).expect("serialize");
+    assert_eq!(serialized, "\"macAppStore\"");
+
+    // 即使本机同时装过 Homebrew Cask，MAS 构建也必须稳定返回 MacAppStore
+    assert_eq!(
+      detect_install_channel_with_mas(
+        "macos",
+        Some(Path::new("/Applications/DataOmni.app/Contents/MacOS/dataomni")),
+        true,
+        &crate::services::app_identity::COMMUNITY_IDENTITY,
+        true,
+      ),
+      InstallChannel::MacAppStore,
+    );
+    assert!(!supports_in_app_update_for_identity(
+      "macos",
+      Some(Path::new("/Applications/DataOmni.app/Contents/MacOS/dataomni")),
+      InstallChannel::MacAppStore,
+      Some(BundleType::App),
+      &crate::services::app_identity::COMMUNITY_IDENTITY,
+    ));
+
+    // 反向门禁：MAS 构建调用 latest_release 必须 0 发包短路拒绝
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_bg = Arc::clone(&hits);
+    let server = tokio::spawn(async move {
+      if let Ok((_stream, _)) = listener.accept().await {
+        hits_bg.fetch_add(1, Ordering::SeqCst);
+      }
+    });
+    let url = format!("http://{addr}/latest.json");
+    let err = latest_release_with_policy(
+      &crate::services::app_identity::COMMUNITY_IDENTITY,
+      true,
+      &url,
+      &url,
+    )
+    .await
+    .expect_err("MAS build must reject external latest_release");
+    assert!(err.starts_with(UPDATE_CHECK_FAILED), "{err}");
+    assert_eq!(hits.load(Ordering::SeqCst), 0, "MAS build must never open a socket for updates");
+    server.abort();
+
+    if cfg!(feature = "mas") {
+      assert_eq!(install_channel(), InstallChannel::MacAppStore);
+      assert!(!supports_in_app_update());
+      assert!(latest_release().await.is_err());
+    }
+  }
+
+  #[test]
+  fn mas_packaging_configs_enforce_sandbox_entitlements_and_disable_updater() {
+    let entitlements = include_str!("../../Entitlements.mas.plist");
+    for required in [
+      "com.apple.security.app-sandbox",
+      "com.apple.security.network.client",
+      "com.apple.security.network.server",
+      "com.apple.security.files.user-selected.read-write",
+      "com.apple.security.files.bookmarks.app-scope",
+    ] {
+      assert!(entitlements.contains(required), "missing entitlement {required}");
+    }
+    assert!(
+      !entitlements.contains("disable-library-validation"),
+      "MAS entitlements must never disable library validation"
+    );
+    assert!(
+      !entitlements.contains("temporary-exception"),
+      "MAS entitlements must never include temporary exceptions"
+    );
+
+    let info_plist = include_str!("../../Info.plist");
+    assert!(info_plist.contains("<key>ITSAppUsesNonExemptEncryption</key>"));
+    assert!(info_plist.contains("<false/>"));
+
+    let mas_conf: serde_json::Value =
+      serde_json::from_str(include_str!("../../tauri.mas.conf.json"))
+        .expect("valid tauri.mas.conf.json");
+    assert!(mas_conf["plugins"]["updater"].is_null(), "MAS config must null out updater plugin");
+    assert_eq!(
+      mas_conf["bundle"]["macOS"]["entitlements"].as_str(),
+      Some("Entitlements.mas.plist")
+    );
+    assert_eq!(mas_conf["bundle"]["macOS"]["hardenedRuntime"].as_bool(), Some(true));
+    assert_eq!(mas_conf["bundle"]["targets"], serde_json::json!(["app"]));
   }
 }

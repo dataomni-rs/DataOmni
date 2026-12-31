@@ -31,4 +31,20 @@ describe('diagnosticsReport', () => {
     expect(report).toContain('WebView: unknown');
     expect(report).toContain('AI: not in this build');
   });
+
+  it('带安装渠道时一并输出 Channel 字段便于区分 MAS 沙盒版与独立版', () => {
+    const report = diagnosticsReport(
+      {
+        app_version: '1.4.2',
+        os: 'macos',
+        arch: 'aarch64',
+        webview_version: '621.1',
+        ai: true,
+        install_channel: 'macAppStore',
+        log_file: null,
+      },
+      'en',
+    );
+    expect(report).toContain('Channel: macAppStore');
+  });
 });

@@ -41,7 +41,8 @@ pub fn configure_builder() -> tauri::Builder<tauri::Wry> {
     .plugin(tauri_plugin_window_state::Builder::default().build())
     .plugin(tauri_plugin_dialog::init());
   // 应用内签名更新（只由后端窄命令按渠道受控调用，不在 capabilities 向前端暴露 `updater:*`；
-  // 企业离线发行版通过 `AppIdentity.allow_public_update_check = false` 物理不加载该插件）
+  // Mac App Store 沙盒变体与关闭 `updater` 特性的离线/企业发行版物理不编入且不加载该插件）
+  #[cfg(all(feature = "updater", not(feature = "mas")))]
   let builder = if services::app_identity::app_identity().allow_public_update_check {
     builder.plugin(tauri_plugin_updater::Builder::new().build())
   } else {
@@ -101,7 +102,12 @@ pub fn configure_builder() -> tauri::Builder<tauri::Wry> {
       close_sqlx_pool,
       diagnose_connection,
       database_file_type,
+      register_sandbox_bookmark,
+      has_sandbox_bookmark,
       close_ssh_tunnel,
+      trust_ssh_host_key,
+      import_known_hosts,
+      ensure_demo_database,
       sql_server_select,
       close_sql_server,
       oracle_select,

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, ArrowDownToLine, ArrowUpFromLine, CheckCircle2, Database, Edit, FileUp, Loader2, Plus, X } from 'lucide-react';
+import { invoke } from '@tauri-apps/api/core';
+import { AlertCircle, ArrowDownToLine, ArrowUpFromLine, CheckCircle2, Database, Edit, FileUp, Loader2, Plus, Sparkles, X } from 'lucide-react';
 import { clsx } from 'clsx';
 import { uiExtensionSlot } from '@dataomni/ui-extension';
 import type { EditionInfo } from '../enterprise/slot';
@@ -38,11 +39,40 @@ export function WelcomeScreen({ onConnect, onEdit }: WelcomeScreenProps) {
   const connections = useConnectionStore((state) => state.connections);
   const loadConnections = useConnectionStore((state) => state.loadConnections);
   const loadError = useConnectionStore((state) => state.loadError);
-  const { connect, openDatabaseFile, connectingProfileId, error, clearError } = useProfileConnector();
+  const {
+    connect,
+    openDatabaseFile,
+    connectingProfileId,
+    error,
+    sandboxAccessRequest,
+    reauthorizeAndReconnect,
+    sshTrustRequest,
+    trustSshHostAndReconnect,
+    clearError
+  } = useProfileConnector();
   const [edition, setEdition] = useState<EditionInfo>({ productName: 'DataOmni', offlineMode: false });
   // 导入 / 导出的结果就写在这一页上：插件的 message 框在 macOS 打包版里不弹（见 dialogUsage.test.ts）
   const [transfer, setTransfer] = useState<{ failed: boolean; text: string } | null>(null);
   const [pendingImport, setPendingImport] = useState<ParsedConnectionImport | null>(null);
+  const [openingDemo, setOpeningDemo] = useState(false);
+
+  const handleOpenDemoDatabase = async () => {
+    setOpeningDemo(true);
+    setTransfer(null);
+    clearError();
+    try {
+      const demoProfile = await invoke<ConnectionProfile>('ensure_demo_database', {
+        locale: language,
+        reset: false,
+      });
+      await loadConnections();
+      await connect(demoProfile);
+    } catch (cause) {
+      setTransfer({ failed: true, text: describeError(cause) });
+    } finally {
+      setOpeningDemo(false);
+    }
+  };
 
   const runTransfer = async (action: () => Promise<string | null>) => {
     try {
@@ -105,7 +135,27 @@ export function WelcomeScreen({ onConnect, onEdit }: WelcomeScreenProps) {
         {error && (
           <div className="mt-4 flex shrink-0 items-start gap-2 rounded-control border border-danger-line bg-danger-soft px-3 py-2 text-xs text-danger">
             <AlertCircle size={14} className="mt-0.5 shrink-0" />
-            <span className="min-w-0 flex-1 break-words">{error}</span>
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <span className="block break-words">{error}</span>
+              {sandboxAccessRequest && (
+                <button
+                  type="button"
+                  onClick={() => void reauthorizeAndReconnect()}
+                  className="rounded-control border border-danger-line bg-surface px-2.5 py-1 text-xs font-medium text-fg hover:bg-surface-hover"
+                >
+                  {t('sandbox.reauthorize')}
+                </button>
+              )}
+              {sshTrustRequest && (
+                <button
+                  type="button"
+                  onClick={() => void trustSshHostAndReconnect()}
+                  className="rounded-control border border-danger-line bg-surface px-2.5 py-1 text-xs font-medium text-fg hover:bg-surface-hover"
+                >
+                  {t('sshTunnel.trustHostButton')}
+                </button>
+              )}
+            </div>
             <button
               type="button"
               onClick={clearError}
@@ -213,8 +263,17 @@ export function WelcomeScreen({ onConnect, onEdit }: WelcomeScreenProps) {
           </button>
         </div>
 
-        {/* 导入导出不常用，放在下面一行、用文字按钮：和上面两个挤一行时，英文、中文都会折成两行 */}
+        {/* 导入导出与内置示例库放在下面一行、用文字按钮：不喧宾夺主，有连接/无连接均一键可用 */}
         <div className="mt-2 flex shrink-0 flex-wrap items-center gap-3 text-xs">
+          <button
+            type="button"
+            onClick={() => void handleOpenDemoDatabase()}
+            disabled={openingDemo || connectingProfileId !== null}
+            className="flex items-center gap-1 text-accent hover:underline disabled:opacity-50"
+          >
+            {openingDemo ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
+            <span>{t('welcome.openDemoDatabase')}</span>
+          </button>
           <button
             type="button"
             onClick={() =>

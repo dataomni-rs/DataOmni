@@ -53,4 +53,37 @@ describe('WelcomeScreen', () => {
     expect(onEdit).toHaveBeenCalledWith(profile);
     expect(invokeMock.mock.calls.map(([command]) => command)).toEqual(['get_connections']);
   });
+
+  it('一键打开内置示例 SQLite 库会调用 ensure_demo_database 并立即连接', async () => {
+    const demoProfile: ConnectionProfile = {
+      ...createDefaultConfig(DatabaseType.SQLite),
+      id: 'demo-1',
+      name: 'Demo Store (SQLite)',
+      database: '/tmp/demo/dataomni-demo.sqlite',
+      created_at: '',
+      updated_at: '',
+    };
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === 'get_connections') return [profile];
+      if (command === 'ensure_demo_database') return demoProfile;
+      if (command === 'test_connection') return 'sqlite:/tmp/demo/dataomni-demo.sqlite';
+      return null;
+    });
+
+    await act(async () => {
+      root.render(<WelcomeScreen onConnect={() => undefined} onEdit={() => undefined} />);
+    });
+
+    const demoBtn = [...container.querySelectorAll('button')].find((button) =>
+      (button.textContent ?? '').includes('Open demo database'),
+    );
+    expect(demoBtn).toBeDefined();
+
+    await act(async () => {
+      demoBtn?.click();
+    });
+
+    expect(invokeMock).toHaveBeenCalledWith('ensure_demo_database', { locale: 'en', reset: false });
+    expect(invokeMock).toHaveBeenCalledWith('test_connection', { config: demoProfile });
+  });
 });

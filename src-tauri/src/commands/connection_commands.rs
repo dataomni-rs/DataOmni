@@ -93,12 +93,26 @@ pub async fn delete_connection(
   log::info!("删除连接: {id}");
 
   let target_id = id.clone();
-  with_service_blocking(&service_state, &app_handle, move |service| {
-    service.delete_connection(&target_id)
+  let remaining_connections = with_service_blocking(&service_state, &app_handle, move |service| {
+    service.delete_connection(&target_id)?;
+    Ok(service.get_connections())
   })
   .await?;
   // 删除配置后同步拆掉该连接残留的活动 SSH 隧道（B4）
   tunnels.close(&id).await;
+  // 清理不再被任何剩余连接引用的无主 Security-Scoped Bookmarks（M3-2）
+  {
+    use tauri::Manager;
+    if let Ok(config_dir) = app_handle.path().app_config_dir() {
+      let _ = tokio::task::spawn_blocking(move || {
+        crate::services::sandbox_bookmarks::prune_for_connections(
+          &config_dir,
+          &remaining_connections,
+        );
+      })
+      .await;
+    }
+  }
   Ok(())
 }
 
@@ -167,10 +181,14 @@ pub async fn export_connections(
   })
   .await?;
   tokio::task::spawn_blocking(move || {
-    // 和连接配置、导出、备份一样先写 .part 再改名：覆盖一份旧的导出时，写到一半不会把它弄坏
+    // 非 MAS 保持原样先写同目录 .part 再改名；MAS 单文件授权下走容器 tmp 暂存再写回（M3-3）
     let part = target.with_extension("json.part");
-    std::fs::write(&part, document).map_err(|error| format!("{}: {error}", part.display()))?;
-    std::fs::rename(&part, &target).map_err(|error| format!("{path}: {error}"))?;
+    crate::services::sandbox_write::write_bytes_with_policy(
+      &target,
+      &part,
+      document.as_bytes(),
+      cfg!(feature = "mas"),
+    )?;
     Ok(count)
   })
   .await
@@ -215,8 +233,17 @@ pub async fn import_connection_profiles(
 #[tauri::command]
 pub async fn diagnose_connection(
   config: ConnectionProfile,
+  app_handle: AppHandle,
 ) -> Result<crate::services::ConnectionDiagnosis, String> {
   log::info!("诊断连接: {}", config.name);
+  let _sandbox_guards = {
+    use tauri::Manager;
+    app_handle
+      .path()
+      .app_config_dir()
+      .ok()
+      .and_then(|dir| crate::services::sandbox_bookmarks::acquire_for_profile(&dir, &config).ok())
+  };
   Ok(crate::services::diagnose(&config).await)
 }
 
@@ -224,6 +251,54 @@ pub async fn diagnose_connection(
 #[tauri::command]
 pub fn database_file_type(path: String) -> Option<crate::models::DatabaseType> {
   crate::services::connection_probe::database_file_type(&path)
+}
+
+/// 为用户在原生打开对话框选中的路径登记 macOS App Sandbox Security-Scoped Bookmark（M3-2）。
+/// 非 MAS 构建为零开销空操作。
+#[tauri::command]
+pub async fn register_sandbox_bookmark(
+  path: String,
+  scope: crate::services::sandbox_bookmarks::BookmarkScope,
+  app_handle: AppHandle,
+) -> Result<String, String> {
+  use tauri::Manager;
+  let config_dir = app_handle
+    .path()
+    .app_config_dir()
+    .map_err(|error| format!("DATAOMNI_CONFIG_DIR_UNAVAILABLE: {error}"))?;
+  tokio::task::spawn_blocking(move || {
+    crate::services::sandbox_bookmarks::register_bookmark(
+      &config_dir,
+      std::path::Path::new(&path),
+      scope,
+    )
+  })
+  .await
+  .map_err(|error| format!("{SERVICE_STATE_UNAVAILABLE}: {error}"))?
+}
+
+/// 检查目标路径是否已位于容器内或被现有 Security-Scoped Bookmark 覆盖（M3-2）。
+/// 非 MAS 构建恒返回 `true`，前端据此避免任何多余弹窗。
+#[tauri::command]
+pub async fn has_sandbox_bookmark(
+  path: String,
+  scope: crate::services::sandbox_bookmarks::BookmarkScope,
+  app_handle: AppHandle,
+) -> Result<bool, String> {
+  use tauri::Manager;
+  let config_dir = app_handle
+    .path()
+    .app_config_dir()
+    .map_err(|error| format!("DATAOMNI_CONFIG_DIR_UNAVAILABLE: {error}"))?;
+  tokio::task::spawn_blocking(move || {
+    Ok(crate::services::sandbox_bookmarks::has_bookmark(
+      &config_dir,
+      std::path::Path::new(&path),
+      scope,
+    ))
+  })
+  .await
+  .map_err(|error| format!("{SERVICE_STATE_UNAVAILABLE}: {error}"))?
 }
 
 #[tauri::command]
@@ -250,10 +325,31 @@ pub async fn test_connection(
   let is_draft = resolved.id.trim().is_empty();
   let mut ephemeral_tunnel: Option<ssh_tunnel::ActiveTunnel> = None;
 
+  // Mac App Store 沙盒下，在碰任何本地库文件 / SSH 私钥 / TLS 证书前先激活对应安全作用域（M3-2）
+  let sandbox_guards = {
+    use tauri::Manager;
+    let config_dir = app_handle
+      .path()
+      .app_config_dir()
+      .map_err(|error| format!("DATAOMNI_CONFIG_DIR_UNAVAILABLE: {error}"))?;
+    let profile_for_sandbox = resolved.clone();
+    tokio::task::spawn_blocking(move || {
+      crate::services::sandbox_bookmarks::acquire_for_profile(&config_dir, &profile_for_sandbox)
+    })
+    .await
+    .map_err(|error| format!("{SERVICE_STATE_UNAVAILABLE}: {error}"))??
+  };
+
   let local_port = match resolved.ssh_tunnel.clone() {
     None => None,
     Some(tunnel) => {
-      let Some(known_hosts) = ssh_tunnel::default_known_hosts() else {
+      let config_dir = {
+        use tauri::Manager;
+        app_handle.path().app_config_dir().ok()
+      };
+      let Some(known_hosts) =
+        ssh_tunnel::default_known_hosts_with_config_dir(config_dir.as_deref())
+      else {
         return Err(crate::services::connection_service::KNOWN_HOSTS_NO_HOME.to_string());
       };
       if is_draft {
@@ -434,6 +530,9 @@ pub async fn test_connection(
   outcome?;
   if let Some(meta) = policy_meta {
     engines.register_connection_meta(connection_string.clone(), meta);
+  }
+  if !is_draft {
+    engines.register_sandbox_guards(connection_string.clone(), sandbox_guards);
   }
   Ok(connection_string)
 }
@@ -733,4 +832,101 @@ pub async fn close_ssh_tunnel(
 ) -> Result<(), String> {
   tunnels.close(&connection_id).await;
   Ok(())
+}
+
+/// 受控信任一台首次连接的 SSH 跳板机主机公钥（M3-4）：
+/// 后端重新执行仅含密钥交换的轻量握手，确认对端公钥 SHA-256 指纹与 `expected_fingerprint` 逐字节一致，
+/// 且绝不覆盖同主机已有冲突记录，随后原子追加至当前渠道对应的 `known_hosts`。
+#[tauri::command]
+pub async fn trust_ssh_host_key(
+  host: String,
+  port: u16,
+  expected_fingerprint: String,
+  app_handle: AppHandle,
+) -> Result<(), String> {
+  let config_dir = {
+    use tauri::Manager;
+    app_handle.path().app_config_dir().ok()
+  };
+  let Some(known_hosts) = ssh_tunnel::default_known_hosts_with_config_dir(config_dir.as_deref())
+  else {
+    return Err(crate::services::connection_service::KNOWN_HOSTS_NO_HOME.to_string());
+  };
+  ssh_tunnel::probe_and_trust_host_key(&host, port, &expected_fingerprint, &known_hosts)
+    .await
+    .map_err(|error| error.to_string())
+}
+
+/// 从用户经原生文件面板选中的已有 `known_hosts` 导入合法公钥行到当前渠道的 `known_hosts`（M3-4）。
+#[tauri::command]
+pub async fn import_known_hosts(
+  source_path: String,
+  app_handle: AppHandle,
+) -> Result<usize, String> {
+  let source = std::path::PathBuf::from(&source_path);
+  crate::services::path_guard::refuse_reserved_path_with_app(&source, Some(&app_handle))?;
+  let config_dir = {
+    use tauri::Manager;
+    app_handle.path().app_config_dir().ok()
+  };
+  let Some(dest) = ssh_tunnel::default_known_hosts_with_config_dir(config_dir.as_deref()) else {
+    return Err(crate::services::connection_service::KNOWN_HOSTS_NO_HOME.to_string());
+  };
+  tokio::task::spawn_blocking(move || ssh_tunnel::import_known_hosts_file(&source, &dest))
+    .await
+    .map_err(|error| format!("{SERVICE_STATE_UNAVAILABLE}: {error}"))?
+}
+
+/// 幂等创建并登记内置示例 SQLite 数据库连接（M3-6，社区版与 Mac App Store 共享）。
+/// 位于 `<app_config_dir>/demo/dataomni-demo.sqlite`，沙盒下无需额外目录授权即可直接体验全功能。
+#[tauri::command]
+pub async fn ensure_demo_database(
+  locale: Option<String>,
+  reset: Option<bool>,
+  app_handle: AppHandle,
+  service_state: State<'_, ConnectionServiceState>,
+  engines: State<'_, EngineRegistries>,
+) -> Result<ConnectionProfile, String> {
+  use tauri::Manager;
+  let _ = locale;
+  let should_reset = reset.unwrap_or(false);
+  let config_dir = app_handle
+    .path()
+    .app_config_dir()
+    .map_err(|error| format!("DATAOMNI_CONFIG_DIR_UNAVAILABLE: {error}"))?;
+
+  let demo_path = crate::services::demo_database::demo_database_path(&config_dir);
+  let demo_path_str = demo_path.to_string_lossy().into_owned();
+  if should_reset {
+    let conn_key = crate::services::sqlite_path::sqlite_connection_string(&demo_path_str);
+    engines.remove_connection_meta(&conn_key);
+    let _ = crate::services::sqlx_pool::close(&engines.sqlx, &conn_key);
+  }
+
+  let ensured =
+    crate::services::demo_database::ensure_demo_database_file(&config_dir, should_reset).await?;
+  let ensured_str = ensured.to_string_lossy().into_owned();
+
+  with_service_blocking(&service_state, &app_handle, move |service| {
+    if let Some(existing) = service.get_connections().into_iter().find(|profile| {
+      profile.db_type == DatabaseType::SQLite && profile.database.as_deref() == Some(&ensured_str)
+    }) {
+      return Ok(existing);
+    }
+
+    let profile = ConnectionProfile {
+      name: crate::services::demo_database::DEMO_CONNECTION_NAME.to_string(),
+      db_type: DatabaseType::SQLite,
+      database: Some(ensured_str),
+      save_password: false,
+      environment: crate::models::ConnectionEnvironment::Development,
+      ..Default::default()
+    };
+    let id = service.create_connection(profile)?;
+    service
+      .get_connection(&id)
+      .cloned()
+      .ok_or_else(|| crate::services::connection_service::CONNECTION_NOT_FOUND.to_string())
+  })
+  .await
 }

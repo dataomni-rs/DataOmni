@@ -266,3 +266,19 @@ describe('ConnectionForm Redis mTLS 证书配置', () => {
     expect(container.querySelector('#client-key')).not.toBeNull();
   });
 });
+
+describe('ConnectionForm Mac App Store 沙盒边界', () => {
+  it('MAS 渠道隐藏无法在沙盒外调用的命令行与 Agent 访问开关', async () => {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const calls = vi.mocked(invoke);
+    calls.mockImplementation(async (command: string) => {
+      if (command === 'install_channel') return 'macAppStore';
+      return null;
+    });
+    await act(async () => {
+      root.render(<ConnectionForm mode="create" onClose={() => {}} />);
+    });
+    expect(container.querySelector('#connection-agent-access')).toBeNull();
+    calls.mockImplementation(async () => null);
+  });
+});
