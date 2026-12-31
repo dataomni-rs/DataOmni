@@ -1,7 +1,7 @@
 # Mac App Store（MAS）沙盒构建变体设计说明
 
 - **日期**：2026-12-30
-- **状态**：前置真沙盒实测（E1–E5）已完成，架构与拆解方案待确认后按 `M3-1`–`M3-6` 逐项落地
+- **状态**：已完成前置真沙盒实测（E1–E5）、`M3-1`–`M3-6` 全部实现、三特性全量门禁与真机 `app-sandbox` `.app` 构建启动验收；待 `M3-7` 外部上架证书与描述文件到位后产出 `.pkg` 提审
 - **关联路线**：[`rfcs/roadmap-1.3.md`](roadmap-1.3.md) `M3`、[`rfcs/auto-update.md`](auto-update.md)、[`rfcs/editions-and-branching.md`](editions-and-branching.md)
 
 ---
