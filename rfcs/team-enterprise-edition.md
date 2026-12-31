@@ -5,7 +5,7 @@
 
 > **ENT0 实测记录（2026-12-29）**：
 > - **依赖许可证审计**：使用 `cargo-deny 0.22.3` 对 `src-tauri/Cargo.toml` 全特性（`--all-features`，含 `ai` / `oracle` / `odbc`，解析 887 crates、活跃校验 846 crates）及前端 `node_modules`（267 包）完成全量审计，**0 个 GPL / AGPL / SSPL 依赖**；Rust 侧仅 Tauri/WebView 链路存在 5 组文件级弱传染 `MPL-2.0` crate（`cssparser`、`cssparser-macros`、`dtoa-short`、`option-ext`、`selectors`），已在 `src-tauri/deny.toml` 固化白名单（反向验证移除 `MPL-2.0` 时 `cargo deny check licenses` 以退出码 `4` 精准失败）。
-> - **首批商业化锚点与双仓接缝**：确定「方案 A（同核共版本、独立发行）」与首个标杆场景「国产信创深度包」，私有仓库位于独立目录 `dataomni-enterprise`；开源主仓仅提供最小 Tauri 上下文解耦（`configure_builder` / `run_with_context`）、构建脚本 `CARGO_PRIMARY_PACKAGE` 守卫与进程级 `AppIdentity`（含公网更新检查物理开关），零商业逻辑与付费墙。已在 `dataomni-enterprise` 实测链接构建、无头离线 CLI/MCP 烟测与 `plugin:enterprise` 验签全绿，链接期 0 条 `duplicate symbol '__EMBED_INFO_PLIST'` 告警。
+> - **首批商业化锚点与双仓接缝**：确定「方案 A（同核共版本、独立发行）」与首个标杆场景「国产信创深度包」，私有仓库位于独立目录 `dataomni-enterprise`；开源主仓仅提供最小 Tauri 上下文解耦（`configure_builder` / `run_with_context`）、构建脚本显式 `library-only` 特征守卫与进程级 `AppIdentity`（含公网更新检查物理开关），零商业逻辑与付费墙。已在 `dataomni-enterprise` 实测链接构建、无头离线 CLI/MCP 烟测与 `plugin:enterprise` 验签全绿，链接期 0 条 `duplicate symbol '__EMBED_INFO_PLIST'` 告警。
 
 ---
 

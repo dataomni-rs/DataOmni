@@ -18,7 +18,7 @@ name = "dataomni_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "2.7", features = [] }
 
 [features]
 default = ["ai", "oracle", "updater"]
@@ -36,6 +36,10 @@ odbc = ["dep:odbc-api"]
 # Mac App Store 沙盒变体（配合 `--no-default-features --features ai,mas` 构建）：
 # 禁用应用内外部更新、启用 Security-Scoped Bookmarks 与容器化 SSH known_hosts（rfcs/mac-app-store.md）
 mas = ["dep:objc2", "dep:objc2-foundation"]
+# 仅作为 library crate（`dataomni_lib`）被外部壳工程嵌入时启用：
+# 跳过主包 `build.rs` 中的 `tauri_build` 与发行版 Linux RPATH 注入，避免与宿主壳工程的
+# Tauri 资源或 macOS Info.plist 冲突（禁止用于编译 `dataomni` 主程序）
+library-only = []
 
 [[test]]
 name = "oracle_smoke"

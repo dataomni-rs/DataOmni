@@ -82,7 +82,14 @@ function Test-Launch([string]$installDir, [string]$label) {
   }
   Check (-not $process.HasExited) "${label}：启动 ${elapsed} 秒后进程还在"
   Check $started "${label}：日志里有「DataOmni $Version 启动」（等待 ${elapsed} 秒）"
-  if (Test-Path $log) { Get-Content $log | Write-Host }
+  if (Test-Path $log) {
+    $logSize = (Get-Item $log).Length
+    Write-Host "${label}：日志文件 $log 存在（${logSize} 字节）"
+    Get-Content $log | Write-Host
+  } elseif (-not $started) {
+    $exitSummary = if ($process.HasExited) { "已退出，退出码 $($process.ExitCode)" } else { '仍在运行但尚未写入日志' }
+    Write-Host "${label}：未生成日志文件 $log（进程状态：$exitSummary）"
+  }
   if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
   Start-Sleep -Seconds 2
 }
