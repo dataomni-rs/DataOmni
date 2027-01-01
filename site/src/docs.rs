@@ -1838,6 +1838,22 @@ static ZH_DATABASES: DocPage = DocPage {
 
 const EN_CHANGELOG_SECTIONS: &[DocSection] = &[
   DocSection {
+    id: "v1-4-3",
+    toc_label: "v1.4.3 (2027-01-01)",
+    heading: "v1.4.3 — 2027-01-01",
+    blocks: &[
+      DocBlock::Paragraph(
+        "Packaging reliability and onboarding release shipping static-CRT Windows installers with zero MSVCP140.dll startup dependency, a built-in one-click sample SQLite database, Dameng DM8 ODBC EXPLAIN FOR plan trees, an opt-in Mac App Store sandbox build feature, and dependency security updates.",
+      ),
+      DocBlock::Bullets(&[
+        "Zero-MSVCP140.dll Windows standalone installers & PE import gate: builds x86_64-pc-windows-msvc with +crt-static so dataomni.exe launches out of the box on clean Windows 10/11 and WinGet sandboxes without external MSVCP140.dll or VCRUNTIME140.dll; adds a zero-dependency PE32/PE32+ import audit script (scripts/check-windows-pe-imports.ps1) to CI and release smoke tests, adds Windows VC++ 2015-2022 Redistributable (x64) guidance to Oracle Instant Client load errors, aligns bundle.publisher to DataOmni (preserving MSI UpgradeCode), and updates WinGet manifest generation to Schema 1.28.0 with PrivacyUrl.",
+        "Built-in one-click sample SQLite database: adds an \"Open sample database\" entry on the Welcome screen that idempotently creates a local 4-table relational SQLite database (customers, products, orders, order_items) with foreign keys, indexes, and a view — letting you explore table browsing, inline edits, SQL completion, ER diagrams, and built-in DuckDB profiling with zero server setup.",
+        "Dameng DM8 ODBC EXPLAIN FOR & compatible-DB smoke stability: opt-in --features odbc Dameng DM8 now parses 19-column EXPLAIN FOR <sql> output into structured execution plan trees in both the GUI and read-only CLI / MCP explain; fixes 64-bit openGauss session thread PID termination in Active Sessions and aligns PostgreSQL / openGauss / CockroachDB smoke fixtures to actual server capabilities.",
+        "Mac App Store sandbox build option (mas feature), build.rs fix & security patches: adds opt-in mas sandbox support (Security-Scoped Bookmarks, sandboxed SSH known_hosts import/verification, sandbox-safe exports and backups) and splits tauri-plugin-updater behind a default-on updater Cargo feature; fixes a build.rs regression via an explicit library-only feature, adds src-tauri/deny.toml license allowlisting, and updates frontend and Rust lockfiles for zero-warning security audits.",
+      ]),
+    ],
+  },
+  DocSection {
     id: "v1-4-2",
     toc_label: "v1.4.2 (2026-12-28)",
     heading: "v1.4.2 — 2026-12-28",
@@ -2068,7 +2084,7 @@ static EN_CHANGELOG: DocPage = DocPage {
   slug: DocSlug::Changelog,
   locale: Locale::En,
   meta_title: "Changelog & Release Notes — DataOmni",
-  meta_description: "Release history, new capabilities, security hardening, and upgrade notes for DataOmni v1.4.2 through v1.0.0 across macOS, Windows, and Linux.",
+  meta_description: "Release history, new capabilities, security hardening, and upgrade notes for DataOmni v1.4.3 through v1.0.0 across macOS, Windows, and Linux.",
   breadcrumb_group: "Releases",
   title: "Changelog",
   lead: "User-facing release highlights, security hardening milestones, and on-disk configuration compatibility guarantees across DataOmni releases.",
@@ -2077,6 +2093,22 @@ static EN_CHANGELOG: DocPage = DocPage {
 };
 
 const ZH_CHANGELOG_SECTIONS: &[DocSection] = &[
+  DocSection {
+    id: "v1-4-3",
+    toc_label: "v1.4.3（2027-01-01）",
+    heading: "v1.4.3 — 2027-01-01",
+    blocks: &[
+      DocBlock::Paragraph(
+        "安装包可靠性与上手体验增强版本：Windows 独立安装包改为静态链接 CRT 实现零 MSVCP140.dll 启动依赖，新增欢迎页一键内置示例 SQLite 数据库与达梦 DM8 ODBC EXPLAIN FOR 执行计划树，补齐可选 Mac App Store 沙盒构建特性并完成依赖安全补丁升级。",
+      ),
+      DocBlock::Bullets(&[
+        "Windows 独立安装包零 MSVCP140.dll 启动依赖与 PE 导入表门禁：为 x86_64-pc-windows-msvc 启用 +crt-static，主程序 dataomni.exe 在未预装 VC++ 运行库的干净 Windows 10/11 与 WinGet 沙盒中开箱启动；新增零依赖 PE32/PE32+ 导入表审计脚本（scripts/check-windows-pe-imports.ps1）接入 CI 与发版冒烟门禁，在 Oracle Instant Client 加载失败报错中补齐 Windows VC++ 2015–2022 Redistributable (x64) 安装引导；对齐 bundle.publisher 为 DataOmni（保持 MSI UpgradeCode 不变）并升级 WinGet 清单生成脚本至 Schema 1.28.0 与 PrivacyUrl。",
+        "内置一键示例 SQLite 数据库：欢迎页新增「打开示例数据库」入口，幂等生成含 4 张关联表（customers / products / orders / order_items）、外键、索引与视图的本地示例库，无需搭建外部服务即可直接体验表浏览、行编辑、SQL 补全、ER 图与内置 DuckDB 数据画像。",
+        "达梦 DM8 ODBC 执行计划（EXPLAIN FOR）与兼容库冒烟稳态：可选 --features odbc 的达梦 DM8 新增 EXPLAIN FOR <sql> 19 列结构化执行计划解析与计划树展示，同步开放只读 CLI / MCP explain 支持；修复 openGauss 64 位会话线程 PID 在活跃会话面板终止失败的问题，并按服务端真实能力收口 PostgreSQL / openGauss / CockroachDB 冒烟夹具。",
+        "Mac App Store 沙盒构建选项（mas feature）、构建脚本修复与安全补丁：新增可选 mas 沙盒特性（双层 Security-Scoped Bookmarks、容器化 SSH known_hosts 校验与导入、沙盒安全导出与备份），并将 tauri-plugin-updater 拆为默认开启的可选 updater 特性；通过显式 library-only 特性修复 build.rs 回归，新增 src-tauri/deny.toml 许可证白名单，并升级前端与 Rust 锁文件安全补丁实现全量审计零告警。",
+      ]),
+    ],
+  },
   DocSection {
     id: "v1-4-2",
     toc_label: "v1.4.2（2026-12-28）",
@@ -2308,7 +2340,7 @@ static ZH_CHANGELOG: DocPage = DocPage {
   slug: DocSlug::Changelog,
   locale: Locale::Zh,
   meta_title: "版本更新记录与发布说明 — DataOmni",
-  meta_description: "DataOmni v1.4.2、v1.4.1 与 v1.4.0 至 v1.0.0 正式版 Cloudflare R2 镜像双源更新、一键复制、列宽拖拽、引擎缺口收口与配置文件前后向兼容说明。",
+  meta_description: "DataOmni v1.4.3、v1.4.2 至 v1.0.0 正式版 Windows 零运行库依赖、示例数据库、R2 镜像双源更新、引擎缺口收口与本地配置前后向兼容说明。",
   breadcrumb_group: "版本发布",
   title: "版本更新记录",
   lead: "记录 DataOmni 每个正式版本面向用户的核心能力演进、安全加固里程碑与本地配置兼容保障。",
