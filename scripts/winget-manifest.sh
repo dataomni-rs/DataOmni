@@ -8,7 +8,7 @@
 #
 # 安装包的 SHA-256 取 GitHub 发布页给的 digest（服务端算的）；同时校验并拆开 .msi 的 OLE Property 表，
 # 取出当次构建生成的 ProductCode、UpgradeCode 与 Manufacturer（winget-pkgs 对 wix 安装包强制校验 ProductCode，
-# 且 Windows ARP 注册表里的 Publisher 来自 Tauri identifier 中间段 dataomni）。
+# 1.4.3 起 tauri.conf.json bundle.publisher 对齐为 DataOmni，更早版本取自 identifier 中间段 dataomni）。
 # 两种安装包都列上：NSIS 按用户装（%LOCALAPPDATA%\DataOmni），MSI 按机器装（C:\Program Files\DataOmni），见 R5。
 set -euo pipefail
 
