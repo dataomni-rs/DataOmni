@@ -1,7 +1,7 @@
 # Mac App Store（MAS）沙盒构建变体设计说明
 
 - **日期**：2026-12-30
-- **状态**：已完成前置真沙盒实测（E1–E5）、`M3-1`–`M3-6` 全部实现、三特性全量门禁与真机 `app-sandbox` `.app` 构建启动验收；待 `M3-7` 外部上架证书与描述文件到位后产出 `.pkg` 提审
+- **状态**：已完成前置真沙盒实测（E1–E5）、`M3-1`–`M3-7` 全部落地与三特性全量门禁，并完成正式签名 `.pkg` 与 `xcrun altool --validate-app` 零错误预校验（`2027-01-01`），具备随时上传 App Store Connect 提审条件
 - **关联路线**：[`rfcs/roadmap-1.3.md`](roadmap-1.3.md) `M3`、[`rfcs/auto-update.md`](auto-update.md)、[`rfcs/editions-and-branching.md`](editions-and-branching.md)
 
 ---
@@ -23,9 +23,9 @@ Mac App Store（MAS）面向偏好通过系统商店一键安装与统一升级�
   - `M1`（`0f64974`）：`oracle` 已收进默认 Cargo feature，关闭后不编译链接 ODPI-C 且不打包闭源 Instant Client，同时不再需要 `com.apple.security.cs.disable-library-validation`；`odbc` 默认关闭；`compiled_drivers` 已支持前端自动隐藏未编入驱动。
   - `U2`（`1642fc0`）：官网双语隐私政策页 `https://dataomni.dev/privacy/` 与 `/zh/privacy/` 已上线（App Store Connect 必填）。
   - `connectionTransfer.ts`：导入/导出连接已完全走原生文件对话框，无任何扫描宿主主目录或第三方软件配置目录的行为。
-- **当前本机证书与签名边界**：
-  - 本机钥匙串现有 `Developer ID Application: Jili yang (PGX36YNATP)` 与两张 `Apple Development` 证书，**足够完成全部 `M3` 代码开发、真 `app-sandbox` 打包运行验收与单测门禁**；
-  - 尚无 `Apple Distribution` 与 `3rd Party Mac Developer Installer` 证书及 Mac App Store Provisioning Profile。该项仅阻塞最终 `productbuild` 打包 `.pkg` 与上传 App Store Connect，可在代码验收完毕、决定提交上架前于 Apple Developer Portal 补齐。
+- **当前本机证书与签名状态**：
+  - 本机钥匙串已就绪 `Developer ID Application`、`Apple Distribution` 与 `3rd Party Mac Developer Installer`（Team `PGX36YNATP`）全部证书，并已获取匹配 `com.dataomni.app` 的 `Mac App Store Connect` 描述文件与 App Store Connect macOS 应用条目；
+  - `scripts/build-mas.sh --pkg` 已自动校验描述文件（macOS 平台、非开发/Ad-Hoc、未过期、App ID 与 `tauri.conf.json` 一致）并将 `com.apple.application-identifier` 与 `com.apple.developer.team-identifier` 注入临时 entitlements 参与正式签名（非 `--pkg` 本地沙盒试跑不变），已产出 `DataOmni_1.4.3_mas.pkg`（37 MB）并通过 `codesign --verify --deep --strict`、`pkgutil --check-signature` 与 Apple `xcrun altool --validate-app`（`VERIFY SUCCEEDED with no errors`）。
 
 ---
 
