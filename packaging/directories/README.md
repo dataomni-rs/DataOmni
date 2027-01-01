@@ -10,11 +10,11 @@ Canonical English metadata, audited upstream submission rules (2026-12), hard el
 2. **Submission Sequence & Star Gates**:
    - **Zero-star channels (ready anytime)**:
      - `chrysler-stone/awesome-tauri-apps` & Tauri Discord `#showcase`: **immediately ready** (no Glama prerequisite, no star gate).
-     - Glama.ai (`https://glama.ai/mcp/servers/dataomni-rs/DataOmni`): **claimed & published** (`0.1.0`, `A` License / `A` Quality / `B` Maintenance, all 13 read-only tools introspected via `debian:trixie-slim` + `DataOmni_1.4.2_amd64.deb` + `mcp-proxy -- /usr/bin/dataomni mcp`); README backlink & official card/score badges added in `README.md` and `README.en.md`.
+     - Glama.ai (`https://glama.ai/mcp/servers/dataomni-rs/DataOmni`): **claimed & published** (`0.1.1`, updated 2027-01-01, `A` License / `A` Quality / `B` Maintenance, all 13 read-only tools introspected via `debian:trixie-slim` + `DataOmni_1.4.3_amd64.deb` with SHA-256 verification + `mcp-proxy -- /usr/bin/dataomni mcp`); README backlink & official card/score badges added in `README.md` and `README.en.md`.
      - `punkpeye/awesome-mcp-servers`: **ready** — Glama score badge (`dataomni-rs/DataOmni`) and README backlink are in place to satisfy `.github/workflows/check-glama.yml` and `CONTRIBUTING.md`.
      - Official MCP Registry (`registry.modelcontextprotocol.io`): audited `server.schema.json` (`2025-12-11`) requires either `remotes[]` (hosted HTTP/SSE) or `packages[]` (`npm`, `pypi`, `oci`, `nuget`, `mcpb`). Because `dataomni mcp` reads host OS Keychain credentials (inaccessible from an OCI container), do **not** publish a non-functional OCI image; package a signed `.mcpb` release bundle with `fileSha256` if/when targeting the registry.
    - **Gated channels (wait until threshold is met to avoid automated closure)**:
-     - `microsoft/winget-pkgs`: Wait until initial package PR `#481999` merges before opening a `1.4.2+` update PR via `scripts/winget-manifest.sh`.
+     - `microsoft/winget-pkgs`: Wait until initial package PR `#481999` merges before opening a `1.4.3+` update PR via `scripts/winget-manifest.sh`.
      - `rust-unofficial/awesome-rust`: Requires **`> 50` GitHub stars** (or `> 2,000` crates.io downloads).
      - `Homebrew/homebrew-cask`: Requires `dataomni.dev` domain age **`>= 30` days** AND GitHub stars **`>= 75`** (`>= 225` when self-submitted by a maintainer).
 
@@ -123,7 +123,7 @@ Windows (NSIS per-user install):
 ### `punkpeye/awesome-mcp-servers` Entry (`🗄️ Databases`, Alphabetical Order)
 
 > **Gate (audited `.github/workflows/check-glama.yml` & `CONTRIBUTING.md`)**:
-> 1. `https://glama.ai/mcp/servers/dataomni-rs/DataOmni` is claimed (`by dataomni-rs`), published (`0.1.0`), and rated `A` License / `A` Quality / `B` Maintenance with all 13 read-only tools discovered.
+> 1. `https://glama.ai/mcp/servers/dataomni-rs/DataOmni` is claimed (`by dataomni-rs`), published (`0.1.1`), and rated `A` License / `A` Quality / `B` Maintenance with all 13 read-only tools discovered.
 > 2. Both `README.md` and `README.en.md` include a dedicated Glama MCP listing section with the official Glama card badge and [MCP Inspector](https://glama.ai/mcp/inspector) link; reference this backlink in the PR description.
 > 3. Include the Glama score badge (`dataomni-rs/DataOmni/badges/score.svg`) right after the repository link, matching existing entries in `README.md` and passing `check-glama.yml` (`has-glama`, `has-emoji`, `valid-name`).
 >
