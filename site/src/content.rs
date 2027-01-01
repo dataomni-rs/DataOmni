@@ -1078,7 +1078,7 @@ const EN_SERVERS: &[ServerRow] = &[
     kind: ServerKind::Relational,
     level: SupportLevel::UsableWithGaps,
     smoke_counts: "12 / 0 / 0*",
-    notes: "Opt-in --features odbc + BYO official driver (Linux/Win x64); visual create/alter table, UTF-8 dm_svc.conf & wide-text CLOB; no ODBC EXPLAIN yet.",
+    notes: "Opt-in --features odbc + BYO official driver (Linux/Win x64); visual create/alter table, EXPLAIN FOR plan tree, UTF-8 dm_svc.conf & wide-text CLOB.",
   },
   ServerRow {
     server: "ClickHouse",
@@ -1261,7 +1261,7 @@ const ZH_SERVERS: &[ServerRow] = &[
     kind: ServerKind::Relational,
     level: SupportLevel::UsableWithGaps,
     smoke_counts: "12 / 0 / 0*",
-    notes: "可选 --features odbc 对接本机官方驱动（Linux / Win x64，零闭源随包）；支持可视化建表改结构、自动 UTF-8 与宽字符 CLOB，暂缺 ODBC 执行计划。",
+    notes: "可选 --features odbc 对接本机官方驱动（Linux / Win x64，零闭源随包）；支持可视化建表改结构、EXPLAIN FOR 执行计划树、自动 UTF-8 与宽字符 CLOB。",
   },
   ServerRow {
     server: "ClickHouse",

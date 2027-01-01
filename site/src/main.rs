@@ -927,6 +927,8 @@ mod tests {
 
     let changelog_en = fs::read_to_string(temp_dir.join("changelog/index.html")).unwrap();
     let changelog_zh = fs::read_to_string(temp_dir.join("zh/changelog/index.html")).unwrap();
+    assert!(changelog_en.contains("id=\"v1-4-3\""));
+    assert!(changelog_zh.contains("id=\"v1-4-3\""));
     assert!(changelog_en.contains("id=\"v1-4-2\""));
     assert!(changelog_zh.contains("id=\"v1-4-2\""));
 
